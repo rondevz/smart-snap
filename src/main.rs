@@ -35,6 +35,7 @@ fn main() -> glib::ExitCode {
         .application_id("io.github.rondevz.SmartSnap")
         .build();
     app.connect_startup(|a| {
+        gtk::Window::set_default_icon_name("io.github.rondevz.SmartSnap");
         editor::install_style();
         clipboard::track(a)
     });
