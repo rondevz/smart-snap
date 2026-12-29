@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Throwaway UI prototype. Which controls best support rapid annotation? ?variant=A/B/C -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Snap · Capture prototype</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px system-ui;color:var(--foreground,#252839)}
+main{max-width:1150px;margin:auto}header,footer,nav,button,#tools,.row{display:flex;align-items:center;gap:7px}
+header,footer{padding:12px 0;justify-content:space-between;flex-wrap:wrap}header b{font-size:17px;letter-spacing:-.6px}small{font-size:11px;letter-spacing:1.4px;font-weight:700;opacity:.68}
+button,input{font:inherit}button{cursor:pointer;border:0;background:transparent;color:inherit;justify-content:center;padding:8px;border-radius:8px;font-weight:550}button:hover{background:#8884}button:focus-visible{outline:2px solid #947fff}svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#scene{position:relative;border-radius:14px;overflow:hidden;background:#141924;color:white;isolation:isolate}
+canvas{display:block;width:100%;touch-action:none;cursor:crosshair}
+#tools,nav,#hint,#again{background:#20222c;color:#fff;border:1px solid #ffffff29;box-shadow:0 6px 22px #08142a42;padding:6px;border-radius:14px;gap:3px}
+#tools,#hint,#again,#entry{position:absolute}#tools button.active{background:#6351e9;color:white}#tools .copy,#again{background:#e3ff83;color:#182113;padding:9px 13px}
+#tools i{width:18px;height:18px;border-radius:50%;display:block;border:2px solid white}
+#tools strong,#tools label{display:none}.B #tools{align-items:stretch;flex-direction:column;background:#fafafa;color:#191925;width:140px;padding:10px}.B #tools button{justify-content:start}.B #tools label,.B #tools strong{display:block;pointer-events:none}.B strong{padding:6px}.B .copy{background:#20222c!important;color:white!important}
+.C #tools{border-radius:100%;width:148px;height:148px;background:#171829f5}.C #tools button{position:absolute;width:36px;height:36px;border-radius:50%}.C .copy{font-size:0;gap:0;padding:7px!important}
+#hint,#again{top:12px;left:50%;transform:translateX(-50%);padding:9px 14px;white-space:nowrap;font-size:13px}
+#hint{pointer-events:none}#entry{width:145px;background:#161729ee;border:2px solid #fff;color:white;padding:8px;border-radius:7px}
+nav{width:max-content;margin:12px auto;position:sticky;bottom:8px;border-radius:50px;background:#4234b2;padding:4px 7px}nav span{min-width:165px;text-align:center;font-weight:600}
+footer{font-size:12px}#status{font-variant-numeric:tabular-nums} [hidden]{display:none!important}
+@media(max-width:540px){footer{justify-content:center}header small{display:none}#tools{gap:0;padding:3px}#tools button{padding:6px}.B #tools{width:108px;padding:4px;font-size:12px}.B #tools strong{display:none}}
+</style>
+<main>
+<header><div class="row"><b>Smart Snap</b> <small>PROTOTYPE</small></div><div class="row"><button id="dual">Two displays</button><button id="reset">Reset</button></div></header>
+<section id="scene"><canvas id="screenArt"></canvas><div id="tools"></div><div id="hint" hidden></div><input id="entry" placeholder="Text + Enter" hidden><button id="again" hidden>New capture</button></section>
+<footer><span id="status"></span><span id="tip"></span></footer>
+<nav><button aria-label="Previous" onclick="cycle(-1)">←</button><span id="version"></span><button aria-label="Next" onclick="cycle(1)">→</button></nav>
+</main>
+<script>
+const $=id=>document.getElementById(id), canvas=$('screenArt'),ctx=canvas.getContext('2d'),tools=$('tools'),scene=$('scene'),entry=$('entry')
+const names=['Floating bar','Side panel','Radial menu'],colors=['#ff453c','#ffe740','#44f7db','#ffffff','#251a48']
+let v=Math.max(0,'ABC'.indexOf(new URLSearchParams(location.search).get('variant')||'A')),w,h,box,items,mode,tool,color,drag,origin,pivot,dual=false,typing,art=document.createElement('canvas')
+const paths={Select:'M3 8V3h5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5',Arrow:'M4 20 20 4 M6 4h14v14',Text:'M4 8V4h16v4 M12 4v16 M8 20h8',Undo:'M9 5 3 11l6 6 M3 11h10q8 0 8 9',Copy:'M9 9h12v12H9z M15 6V3H3v12h3'}
+function landscape(){
+ art.width=w*2;art.height=h*2;let c=art.getContext('2d');c.scale(2,2)
+ let g=c.createLinearGradient(0,0,0,h);['#638bc7','#d9b6d3','#ffbf86','#eb7053','#345199'].forEach((s,i)=>g.addColorStop(i/4,s));c.fillStyle=g;c.fillRect(0,0,w,h)
+ let seed=17,r=()=> (seed=seed*16807%2147483647)/2147483647
+ function disc(x,y,r,f){c.fillStyle=f;c.beginPath();c.arc(x,y,r,0,7);c.fill()}
+ disc(.58*w,.38*h,.128*h,'#fff5c1')
+ for(let i=0;i<70;i++){c.fillStyle='#fff7dc38';c.fillRect(r()*w,h*(.12+.32*r()),r()*95,r()*2)}
+ function ridge(points,f){c.fillStyle=f;c.beginPath();c.moveTo(0,h);for(let i=1;i<points.length;i++){let [x,y]=points[i-1],[X,Y]=points[i];for(let t=0;t<1;t+=.02)c.lineTo((x+t*(X-x))*w,(y+t*(Y-y))*h+r()*3)}c.lineTo(w,h);c.fill()}
+ ridge([[0,.34],[.15,.46],[.34,.31],[.45,.48],[.6,.56],[.78,.33],[1,.45]],'#a06a92')
+ ridge([[0,.52],[.21,.36],[.4,.56],[.65,.62],[.81,.45],[1,.28]],'#634e82')
+ c.fillStyle='#fcac91';c.fillRect(0,h*.59,w,h*.41)
+ for(let i=0;i<1900;i++){let x=r()*w;c.fillStyle=Math.abs(x-w*.58)<r()*w*.09?'#fff5b787':'#96518544';c.fillRect(x,(.59+r()*.41)*h,r()*35,1.6)}
+ ridge([[0,.27],[.18,.49],[.31,.55],[.48,.68],[.2,.72],[.52,1],[.75,1],[.66,.74],[.84,.58],[1,.4]],'#353967')
+ ridge([[0,.5],[.14,.62],[.39,.84],[.66,.94],[.8,.78],[1,.56]],'#172746')
+ for(let i=0;i<150;i++){let a=r()*.36,x=(r()>.5?a:1-a)*w,y=h*(.63+a*.8),s=(.05+r()*.21)*h;c.fillStyle='#172746';for(let k=0;k<4;k++){c.beginPath();c.moveTo(x,y-s+k*s*.19);c.lineTo(x-s*(.08+.027*k),y-s*.56+k*s*.22);c.lineTo(x+s*(.08+.027*k),y-s*.56+k*s*.22);c.fill()}}
+ for(let i=0;i<6;i++){let x=w*(.35+r()*.15),y=h*(.19+r()*.1);c.strokeStyle='#3e3957';c.lineWidth=1.6;c.beginPath();c.moveTo(x-6,y);c.lineTo(x,y+3);c.lineTo(x+6,y-1);c.stroke()}
+ c.fillStyle='#171924';c.fillRect(0,0,w,27);c.fillStyle='white';c.font='bold 12px system-ui';c.fillText('••   Image Viewer',14,18);c.fillText('Mon  09:41',w/2-32,18);c.fillText('◉   ◖   ▰',w-70,18)
+}
+function reset(sample=true){w=scene.clientWidth;h=Math.max(396,Math.round(w*.61));canvas.width=w*2;canvas.height=h*2;canvas.style.height=h+'px';ctx.setTransform(2,0,0,2,0,0);landscape();box={x:Math.round(w*.17),y:Math.round(h*.19),a:Math.round(w*.66),b:Math.round(h*.55)};items=sample?[{tool:'Text',x:w*.23,y:h*.36,text:'Meet here',color:0},{tool:'Arrow',x:w*.35,y:h*.385,X:w*.475,Y:h*.56,color:0}]:[];mode='edit';tool=sample?'Arrow':'Select';color=0;pivot=null;drag=null;entry.hidden=true;draw()}
+function mark(p){let c=ctx;c.save();c.strokeStyle=c.fillStyle=colors[p.color];c.lineWidth=4;c.lineCap='round';c.lineJoin='round'
+if(p.tool==='Text'){c.font='bold '+Math.min(26,w*.042)+'px system-ui';c.strokeStyle='#fff9';c.lineWidth=3;c.strokeText(p.text,p.x,p.y);c.fillText(p.text,p.x,p.y)}
+else{let a=Math.atan2(p.Y-p.y,p.X-p.x);c.translate(p.X,p.Y);c.rotate(a);c.beginPath();c.moveTo(-Math.hypot(p.X-p.x,p.Y-p.y),0);c.lineTo(0,0);c.moveTo(-13,-8);c.lineTo(0,0);c.lineTo(-13,8);c.stroke()}c.restore()}
+function draw(){
+ let c=ctx,{x,y,a,b}=box,edit=mode==='edit',sel=tool==='Select',out=mode==='preview'
+ c.fillStyle='#171924';c.fillRect(0,0,w,h);c.save()
+ if(out)c.translate((w-a)/2-x,(h-b)/2-y)
+ else{c.drawImage(art,0,0,w,h);c.fillStyle='#090d22a6';c.fillRect(0,0,w,h)}
+ c.beginPath();c.rect(x,y,a,b);c.clip();c.drawImage(art,0,0,w,h);items.forEach(mark);if(drag?.tool==='Arrow')mark(drag);c.restore()
+ if(edit&&dual){c.setLineDash([5,6]);c.strokeStyle='#fff9';c.beginPath();c.moveTo(w/2,0);c.lineTo(w/2,h);c.stroke();c.setLineDash([])}
+ if(edit&&a){c.strokeStyle='white';c.lineWidth=1.5;c.strokeRect(x,y,a,b);c.fillStyle='white';for(let i of [x,x+a])for(let j of [y,y+b])c.fillRect(i-4,j-4,8,8);c.font='bold 12px system-ui';c.fillText(a+' × '+b,x,Math.max(16,y-12))}
+ canvas.style.cursor=edit?(tool==='Text'?'text':'crosshair'):'default';let key='ABC'[v];scene.className=key;$('version').textContent=key+' · '+names[v];$('dual').textContent=dual?'✓ Two displays':'Two displays'
+ $('status').textContent=edit?tool+' · '+a+' × '+b+' · '+items.length+' marks'+(dual&&x<w/2&&x+a>w/2?' · spans both':''):out?'Copy preview · '+a+' × '+b:'Canceled'
+ $('tip').textContent=edit?'S Select   ·   A Arrow   ·   T Text   ·   Ctrl+C Copy':'Simulation only · Clipboard unchanged'
+ $('again').hidden=edit;$('hint').hidden=!edit||!sel||!!drag;$('hint').textContent='Drag to select a new area'
+ tools.hidden=!edit||!!drag||!entry.hidden;if(tools.hidden)return
+ tools.innerHTML='<strong>Annotate</strong>'
+ ;['Select','Arrow','Text','Color','Undo','Copy'].forEach((n,i)=>{let b=document.createElement('button');b.title=n;b.ariaLabel=n;b.className=n===tool?'active':n==='Copy'?'copy':'';b.innerHTML=(n==='Color'?'<i style="background:'+colors[color]+'"></i>':'<svg viewBox="0 0 24 24"><path d="'+paths[n]+'"/></svg>')+(n==='Copy'&&v===0?'Copy':'<label>'+n+'</label>');if(v===2){let t=i*Math.PI/3-Math.PI/2;b.style.left=55+49*Math.cos(t)+'px';b.style.top=55+49*Math.sin(t)+'px'}b.onclick=()=>action(n);tools.append(b)})
+ let W=tools.offsetWidth,H=tools.offsetHeight,l=x+(a-W)/2,t=y+b+12
+ if(v===0&&t+H>h)t=y>H+10?y-H-10:h-H-6
+ if(v===1){l=w-W-10;t=(h-H)/2}
+ if(v===2){l=(pivot?.x??x+a)-W/2;t=(pivot?.y??y+b)-H/2}
+ tools.style.left=Math.max(4,Math.min(w-W-4,l))+'px';tools.style.top=Math.max(4,Math.min(h-H-4,t))+'px'
+}
+function action(n){if(mode!=='edit'||drag)return;if(n==='Copy')mode='preview';else if(n==='Undo')items.pop();else if(n==='Color')color=(color+1)%colors.length;else tool=n;draw()}
+function pos(e){let r=canvas.getBoundingClientRect();return{x:Math.round(Math.max(0,Math.min(w,e.clientX-r.left))),y:Math.round(Math.max(0,Math.min(h,e.clientY-r.top)))}}
+canvas.onpointerdown=e=>{if(mode!=='edit'||drag||e.button!==0||!e.isPrimary)return;let {x,y}=pos(e);let inside=x>=box.x&&y>=box.y&&x<=box.x+box.a&&y<=box.y+box.b
+if(tool==='Text'&&inside){typing={x,y,color,tool};entry.hidden=false;entry.value='';entry.style.left=Math.min(x,w-150)+'px';entry.style.top=Math.max(0,y-26)+'px';entry.focus();draw();return}
+canvas.setPointerCapture(e.pointerId);origin={box,items};drag={x,y,X:x,Y:y,color,tool:inside?tool:'Select'};draw()}
+canvas.onpointermove=e=>{if(!drag)return;let {x,y}=pos(e),p=drag;p.X=x;p.Y=y;if(p.tool==='Select'){items=[];box={x:Math.min(x,p.x),y:Math.min(y,p.y),a:Math.abs(x-p.x),b:Math.abs(y-p.y)}}draw()}
+canvas.onpointerup=e=>{if(!drag)return;canvas.onpointermove(e);pivot=pos(e);if(drag.tool==='Select'){if(box.a<8||box.b<8){box=origin.box;items=origin.items}else tool='Arrow'}else if(Math.hypot(drag.x-drag.X,drag.y-drag.Y)>4)items.push(drag);drag=null;draw()}
+canvas.onpointercancel=()=>{if(drag){box=origin.box;items=origin.items;drag=null;draw()}}
+canvas.oncontextmenu=e=>{e.preventDefault();pivot=pos(e);draw()}
+entry.onblur=()=>{if(entry.hidden)return;if(entry.value.trim())items.push({...typing,text:entry.value});entry.hidden=true;draw()}
+function cycle(d){v=(v+d+3)%3;draw();try{let u=new URL(location.href);u.searchParams.set('variant','ABC'[v]);history.replaceState(null,'',u)}catch{}}
+document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,[contenteditable]')){if(e.key==='Escape')entry.value='';if(['Enter','Escape'].includes(e.key))entry.blur();return}
+let k=e.key.toLowerCase();if(k==='arrowleft'||k==='arrowright'){e.preventDefault();cycle(k==='arrowleft'?-1:1);return}
+if(k==='escape'){if(drag){canvas.onpointercancel();return}mode='cancel';draw();return}
+let n=(e.ctrlKey||e.metaKey)?{z:'Undo',c:'Copy'}[k]:{s:'Select',a:'Arrow',t:'Text'}[k];if(n){e.preventDefault();action(n)}})
+$('dual').onclick=()=>{dual=!dual;draw()};$('again').onclick=()=>reset(false);$('reset').onclick=()=>reset();window.onresize=()=>{if(scene.clientWidth!==w)reset()};reset()
+</script></html>
