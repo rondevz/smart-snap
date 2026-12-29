@@ -3,20 +3,31 @@ mod clipboard;
 mod editor;
 mod selection;
 mod session;
+mod shortcut;
 use gtk::{gdk, gio, glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
 
 fn main() -> glib::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
-        || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
-        || std::env::var_os("DISPLAY").is_none()
+    if args != ["shortcut", "disable"]
+        && (std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("DISPLAY").is_none())
     {
         eprintln!("Smart Snap requires a GNOME on Xorg session.");
         return glib::ExitCode::FAILURE;
     }
+    if args == ["shortcut", "disable"] || args == ["shortcut", "enable"] {
+        return match shortcut::configure(args[1] == "enable") {
+            Ok(()) => glib::ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                glib::ExitCode::FAILURE
+            }
+        };
+    }
     if !args.is_empty() && args != ["capture"] {
-        eprintln!("Usage: smart-snap [capture]");
+        eprintln!("Usage: smart-snap [capture | shortcut enable | shortcut disable]");
         return glib::ExitCode::FAILURE;
     }
     let app = gtk::Application::builder()
