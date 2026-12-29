@@ -1,0 +1,12 @@
+[package]
+name = "smart-snap"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.9", features = ["v4_8"] }
+x11rb = { version = "0.13", features = ["randr"] }
+pangocairo = "0.20"
+
+[profile.dev]
+debug = 0

@@ -1,6 +1,6 @@
 # Smart Snap
 
-Smart Snap will help Ubuntu users annotate screenshots quickly.
+Smart Snap helps Ubuntu users annotate screenshots quickly.
 
 ## First workflow and acceptance criteria
 
@@ -14,4 +14,8 @@ Press **Print Screen**, select a region, add an arrow and text, then press **Ctr
 
 ## Verification
 
-The project has no application code, launch or reset commands, tests, project hooks, CI, or designated location for test evidence yet. The proposed first test uses a synthetic image to verify crop boundaries and annotation positions.
+Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` from the root. Use `cargo fmt` separately to apply formatting. These are local checks. No Git hooks or CI jobs are configured.
+
+Run `cargo run --locked -- capture` under GNOME X11. Escape cancels the session. Replacing the clipboard releases an idle instance. See [setup and shortcut recovery](../../README.md) and the [integrated walkthrough and evidence](../design/verification.md). Unit tests cover session cancellation, crop geometry, composition, undo, pending text and shortcut filtering. Native GTK behavior and shortcut restoration require the desktop walkthrough.
+
+Run `./tests/install.sh` as a regular user with Python 3 and desktop-file-utils for the installer lifecycle. It uses a temporary home and isolated GSettings keyfile. Separately verify actual Print dispatch, the launcher and shortcut restoration in disposable GNOME sessions.

@@ -26,7 +26,16 @@ On 2026-12-28 the user selected A. In the reference scene, the floating toolbar 
 
 Keep the reference order of Select, Arrow, Text, Color, Undo and Copy. Indicate the active tool and color, and give Copy a distinct button. The prototype switcher, simulated displays and copy preview are demonstration controls only. Successful copy still dismisses the editor.
 
-The comparison lives on local branch `prototype/capture-controls` at `310f796`, path `docs/design/capture-prototype.html`, with `?variant=A` selected by default. Reference this decision in implementation issues. Rebuild the interaction in GTK4. Verify placement near every screen edge and across the monitor seam, and confirm that repeated toolbar use never appears in the copied image.
+The [published comparison](https://github.com/rondevz/smart-snap/blob/310f796613cfc30ea4279385ac662c7e8bd609ff/docs/design/capture-prototype.html) lives on branch `prototype/capture-controls` with `?variant=A` selected by default. Rebuild the interaction in GTK4. Verify placement near every screen edge and across the monitor seam, and confirm that repeated toolbar use never appears in the copied image.
+
+## Implementation handoff
+
+Reviewed against `7035f52` on 2026-12-29. The [approved issues](https://github.com/rondevz/smart-snap/issues) share these boundaries.
+
+- #1 establishes one activation path. Both #2 (selection) and #4 (shortcut dispatch) reuse it. Direct launch must work before binding Print. Verify pointer continuity in #2 before relying on a spanning surface.
+- #3 separates session lifetime from clipboard ownership. If capture A is copied, capture B starts and another app replaces A, release A without closing B. If B is canceled before replacement, A must still paste.
+- #5 and #6 share crop-local objects, undo and composition. Finish pending text before rendering. If publication fails, retry from the same edits without inserting the text twice.
+- #7 verifies the integrated shortcut and editor in a disposable GNOME session after #4 and #6. A simulated toolbar or a synthetic crop alone cannot establish native focus, clipboard lifetime or shortcut restoration.
 
 ## Trade-offs and validation
 
