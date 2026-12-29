@@ -56,3 +56,48 @@ fn read() -> Result<Frame, Box<dyn std::error::Error>> {
         pixels: reply.data,
     })
 }
+
+pub struct Layout {
+    connection: x11rb::rust_connection::RustConnection,
+    root: u32,
+    pub monitors: Vec<gtk::gdk::Rectangle>,
+}
+impl Layout {
+    pub fn watch() -> Result<Self, String> {
+        let (connection, n) = x11rb::connect(None).map_err(|e| e.to_string())?;
+        let root = connection.setup().roots[n].root;
+        let mut layout = Self {
+            connection,
+            root,
+            monitors: vec![],
+        };
+        layout.monitors = layout
+            .current()
+            .ok_or("Cannot read XRandR monitor layout")?;
+        Ok(layout)
+    }
+    fn current(&self) -> Option<Vec<gtk::gdk::Rectangle>> {
+        use x11rb::protocol::randr::ConnectionExt;
+        self.connection
+            .randr_get_monitors(self.root, true)
+            .ok()?
+            .reply()
+            .ok()
+            .map(|r| {
+                r.monitors
+                    .into_iter()
+                    .map(|m| {
+                        gtk::gdk::Rectangle::new(
+                            m.x.into(),
+                            m.y.into(),
+                            m.width.into(),
+                            m.height.into(),
+                        )
+                    })
+                    .collect()
+            })
+    }
+    pub fn changed(&self) -> bool {
+        self.current().as_ref() != Some(&self.monitors)
+    }
+}

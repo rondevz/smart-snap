@@ -1,4 +1,6 @@
 mod capture;
+mod editor;
+mod selection;
 mod session;
 use gtk::{gdk, gio, glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
@@ -33,7 +35,7 @@ fn main() -> glib::ExitCode {
         let state = state.clone();
         glib::spawn_future_local(async move {
             let _hold = hold;
-
+            let layout = capture::Layout::watch();
             let frame = gio::spawn_blocking(capture::capture)
                 .await
                 .unwrap_or_else(|_| Err("Capture failed".into()));
@@ -62,7 +64,7 @@ fn main() -> glib::ExitCode {
                 glib::Propagation::Proceed
             });
             window.add_controller(keys);
-            if let Err(err) = frame.and_then(|f| show(&window, f)) {
+            if let Err(err) = frame.and_then(|f| show(&window, f, layout?)) {
                 eprintln!("{err}");
                 window.set_decorated(true);
                 window.set_child(Some(&gtk::Label::new(Some(&format!(
@@ -75,15 +77,13 @@ fn main() -> glib::ExitCode {
     app.run_with_args(&["smart-snap"])
 }
 
-fn show(window: &gtk::ApplicationWindow, frame: capture::Frame) -> Result<(), String> {
+fn show(
+    window: &gtk::ApplicationWindow,
+    frame: capture::Frame,
+    layout: capture::Layout,
+) -> Result<(), String> {
     let image = frame.surface().map_err(|e| e.to_string())?;
-    let view = gtk::DrawingArea::new();
-    view.set_draw_func(move |_, c, _, _| {
-        if let Err(e) = c.set_source_surface(&image, 0., 0.).and_then(|_| c.paint()) {
-            eprintln!("{e}")
-        }
-    });
-    window.set_child(Some(&view));
+    editor::install(window, image, layout)?;
     window.connect_realize(|w| {
         if let Some(top) = w
             .surface()
