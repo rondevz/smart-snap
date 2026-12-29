@@ -11,11 +11,24 @@ struct Mark {
 #[derive(Clone, PartialEq)]
 enum Kind {
     Arrow(Point),
+    Text(String),
+}
+fn layout(text: &str) -> gtk::pango::Layout {
+    use gtk::pango::{FontDescription, Layout, prelude::*};
+    let context = pangocairo::FontMap::default().create_context();
+    let layout = Layout::new(&context);
+    layout.set_font_description(Some(&FontDescription::from_string("Sans Bold 24px")));
+    layout.set_text(text);
+    layout
 }
 impl Mark {
     fn contains(&self, (x, y): Point) -> bool {
         let (u, v) = (x - self.at.0, y - self.at.1);
         match self.kind {
+            Kind::Text(ref text) => {
+                let (w, h) = layout(text).pixel_size();
+                u >= 0. && v >= 0. && u <= w as f64 && v <= h as f64
+            }
             Kind::Arrow((dx, dy)) => {
                 let t = ((u * dx + v * dy) / (dx * dx + dy * dy).max(1.)).clamp(0., 1.);
                 (u - t * dx).hypot(v - t * dy) < 9.
@@ -32,6 +45,17 @@ impl Mark {
             color.blue().into(),
         );
         match self.kind {
+            Kind::Text(ref text) => {
+                c.move_to(0., 0.);
+                let l = layout(text);
+                pangocairo::functions::layout_path(c, &l);
+                c.save()?;
+                c.set_line_width(2.);
+                c.set_source_rgba(0., 0., 0., 0.55);
+                c.stroke_preserve()?;
+                c.restore()?;
+                c.fill()?;
+            }
             Kind::Arrow((dx, dy)) => {
                 c.set_line_width(4.);
                 c.set_line_cap(gtk::cairo::LineCap::Round);
@@ -62,8 +86,47 @@ pub struct Marks {
     selected: Option<usize>,
     drag: Option<Drag>,
     pub ink: usize,
+    draft: Option<Vec<Mark>>,
 }
 impl Marks {
+    pub fn edit(&mut self, p: Point) -> Option<String> {
+        self.draft = Some(self.items.clone());
+        if let Some(i) = self.selected {
+            if let Kind::Text(ref value) = self.items[i].kind {
+                return Some(value.clone());
+            }
+            self.draft = None;
+            return None;
+        }
+        self.selected = Some(self.items.len());
+        self.items.push(Mark {
+            at: p,
+            color: self.ink,
+            kind: Kind::Text(String::new()),
+        });
+        Some(String::new())
+    }
+    pub fn type_text(&mut self, value: &str) {
+        if let (Some(_), Some(i)) = (&self.draft, self.selected) {
+            self.items[i].kind = Kind::Text(value.into())
+        }
+    }
+    pub fn commit(&mut self) {
+        if let Some(before) = self.draft.take() {
+            if let Some(i) = self.selected
+                && matches!(&self.items[i].kind,Kind::Text(t) if t.trim().is_empty())
+            {
+                self.items.remove(i);
+                self.selected = None
+            }
+            if self.items != before {
+                self.history.push(before)
+            }
+        }
+    }
+    pub fn moving(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.moving.is_some())
+    }
     fn hit(&self, p: Point) -> Option<usize> {
         self.items.iter().rposition(|m| m.contains(p))
     }
@@ -135,6 +198,19 @@ impl Marks {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finishing_pending_text_twice_adds_one_note() {
+        let mut m = Marks::default();
+        m.begin((10., 10.));
+        m.finish();
+        m.edit((10., 10.));
+        m.type_text("Atención");
+        m.commit();
+        m.commit();
+        assert_eq!(m.hit((15., 15.)), Some(0));
+        m.undo();
+        assert!(m.items.is_empty());
+    }
     use super::*;
     #[test]
     fn undo_move_keeps_color_and_prior_arrow() {

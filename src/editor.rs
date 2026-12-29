@@ -11,6 +11,7 @@ use crate::marks::{COLORS, Marks};
 enum Tool {
     Select,
     Arrow,
+    Text,
 }
 struct Editor {
     tool: Tool,
@@ -36,7 +37,9 @@ impl Editor {
             let p = (x + dx, y + dy);
             if self.tool == Tool::Select {
                 self.preview = Rect::drag((x, y), p, size);
-            } else if let Some(r) = self.crop {
+            } else if let Some(r) = self.crop
+                && (self.tool != Tool::Text || self.marks.moving())
+            {
                 self.marks.drag(r.local(p))
             }
         }
@@ -183,6 +186,35 @@ pub fn install(
     let state = Rc::new(RefCell::new(Editor::new(image)));
     let select = button(&bar, "⛶", "Select a new region (S)");
     let arrow = button(&bar, "↗", "Draw or move an arrow (A)");
+    let text = button(&bar, "T", "Add or edit text (T)");
+    let entry = gtk::Entry::builder()
+        .placeholder_text("Type a note · Enter")
+        .width_request(230)
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .visible(false)
+        .build();
+    overlay.add_overlay(&entry);
+    let v = view.downgrade();
+    let s = state.clone();
+    entry.connect_changed(move |field| {
+        s.borrow_mut().marks.type_text(&field.text());
+        if let Some(v) = v.upgrade() {
+            v.queue_draw()
+        }
+    });
+    let end_text = {
+        let field = entry.downgrade();
+        let s = state.clone();
+        move || {
+            s.borrow_mut().marks.commit();
+            if let Some(f) = field.upgrade() {
+                f.set_visible(false)
+            }
+        }
+    };
+    let end = end_text.clone();
+    entry.connect_activate(move |_| end());
     let color = button(&bar, "", "Cycle color");
     let dot = gtk::Label::new(None);
     color.set_child(Some(&dot));
@@ -191,6 +223,7 @@ pub fn install(
     copy.add_css_class("copy");
     let refresh = {
         let a = arrow.downgrade();
+        let t = text.downgrade();
         let b = select.downgrade();
         let v = view.downgrade();
         move |e: &Editor| {
@@ -198,7 +231,7 @@ pub fn install(
                 "<span foreground='{}' size='large'>●</span>",
                 COLORS[e.marks.ink]
             ));
-            for (button, t) in [(&a, Tool::Arrow), (&b, Tool::Select)] {
+            for (button, t) in [(&a, Tool::Arrow), (&t, Tool::Text), (&b, Tool::Select)] {
                 if let Some(btn) = button.upgrade() {
                     if e.tool == t {
                         btn.add_css_class("active")
@@ -212,10 +245,16 @@ pub fn install(
             }
         }
     };
-    for (btn, tool) in [(&select, Tool::Select), (&arrow, Tool::Arrow)] {
+    for (btn, tool) in [
+        (&select, Tool::Select),
+        (&arrow, Tool::Arrow),
+        (&text, Tool::Text),
+    ] {
         let s = state.clone();
         let update = refresh.clone();
+        let end = end_text.clone();
         btn.connect_clicked(move |_| {
+            end();
             let mut e = s.borrow_mut();
             if e.start.is_none() && e.crop.is_some() {
                 e.tool = tool;
@@ -229,7 +268,9 @@ pub fn install(
     ] {
         let s = state.clone();
         let update = refresh.clone();
+        let end = end_text.clone();
         btn.connect_clicked(move |_| {
+            end();
             let mut e = s.borrow_mut();
             if e.start.is_none() {
                 op(&mut e.marks);
@@ -240,7 +281,9 @@ pub fn install(
     let s = state.clone();
     let weak = window.downgrade();
     let weak_view = view.downgrade();
+    let end = end_text.clone();
     copy.connect_clicked(move |button| {
+        end();
         let (Some(w), Some(v)) = (weak.upgrade(), weak_view.upgrade()) else {
             return;
         };
@@ -262,11 +305,18 @@ pub fn install(
     });
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let field = entry.downgrade();
     keys.connect_key_pressed(move |_, key, _, mods| {
         if mods.contains(gdk::ModifierType::CONTROL_MASK) && key == gdk::Key::c {
             copy.emit_clicked()
         } else if mods.contains(gdk::ModifierType::CONTROL_MASK) && key == gdk::Key::z {
             undo.emit_clicked()
+        } else if field.upgrade().is_some_and(|f| WidgetExt::is_visible(&f))
+            || mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+        {
+            return glib::Propagation::Proceed;
+        } else if key == gdk::Key::t {
+            text.emit_clicked()
         } else if key == gdk::Key::a {
             arrow.emit_clicked()
         } else if key == gdk::Key::s {
@@ -288,6 +338,7 @@ pub fn install(
     let s = state.clone();
     let b = bar.clone();
     gesture.connect_drag_begin(move |g, x, y| {
+        end_text();
         let mut e = s.borrow_mut();
         b.set_visible(false);
         if let Some(r) = e
@@ -315,15 +366,32 @@ pub fn install(
             return;
         }
         e.drag(dx, dy, size);
-        e.start = None;
+        let start = e.start.take();
+        let mut pending = None;
         if e.tool == Tool::Select {
             e.finish_selection();
         }
         if let Some(r) = e.crop {
             e.marks.finish();
+            if let Some(p) = start.filter(|_| e.tool == Tool::Text && dx.hypot(dy) < 3.) {
+                pending = e.marks.edit(r.local(p)).map(|value| (value, p));
+            }
             position(&bar, &screens, r)
         }
         refresh(&e);
+        drop(e);
+        if let Some((value, (x, y))) = pending {
+            entry.set_margin_start((x as i32).min(size.0 - 245).max(0));
+            entry.set_margin_top(if y > 54. {
+                y as i32 - 50
+            } else {
+                y as i32 + 32
+            });
+            entry.set_text(&value);
+            entry.set_visible(true);
+            entry.grab_focus();
+            entry.select_region(0, -1);
+        }
     });
     view.add_controller(gesture);
     window.set_child(Some(&overlay));
