@@ -1,0 +1,22 @@
+.snap {
+    background:#20222c;
+    border:1px solid #555667;
+    padding:6px;
+    border-radius:14px;
+}
+.snap button {
+    background:none;color:white;box-shadow:none;border:none;
+    min-width:26px;min-height:30px;padding:3px 7px;border-radius:8px;font-weight:bold;
+}
+.snap button:hover {
+    background:#444552;
+}
+.snap button.active {
+    background:#6351e9;
+}
+.snap button.copy {
+    background:#e3ff83;color:#182113;text-shadow:none;
+}
+.snap button.copy:hover {
+    background:#c4ef56;
+}

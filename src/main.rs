@@ -1,4 +1,5 @@
 mod capture;
+mod clipboard;
 mod editor;
 mod selection;
 mod session;
@@ -21,6 +22,10 @@ fn main() -> glib::ExitCode {
     let app = gtk::Application::builder()
         .application_id("io.github.rondevz.SmartSnap")
         .build();
+    app.connect_startup(|a| {
+        editor::install_style();
+        clipboard::track(a)
+    });
     let state = Rc::new(RefCell::new(session::Session::default()));
     app.connect_activate(move |app| {
         if let Some(w) = app.active_window() {
