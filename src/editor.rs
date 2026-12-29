@@ -6,7 +6,15 @@ use gtk::{
 };
 use std::{cell::RefCell, rc::Rc};
 
+use crate::marks::{COLORS, Marks};
+#[derive(PartialEq, Clone, Copy)]
+enum Tool {
+    Select,
+    Arrow,
+}
 struct Editor {
+    tool: Tool,
+    marks: Marks,
     image: ImageSurface,
     crop: Option<Rect>,
     start: Option<Point>,
@@ -16,6 +24,8 @@ impl Editor {
     fn new(image: ImageSurface) -> Self {
         Self {
             image,
+            tool: Tool::Select,
+            marks: Marks::default(),
             crop: None,
             start: None,
             preview: None,
@@ -24,17 +34,26 @@ impl Editor {
     fn drag(&mut self, dx: f64, dy: f64, size: (i32, i32)) {
         if let Some((x, y)) = self.start {
             let p = (x + dx, y + dy);
-            self.preview = Rect::drag((x, y), p, size);
+            if self.tool == Tool::Select {
+                self.preview = Rect::drag((x, y), p, size);
+            } else if let Some(r) = self.crop {
+                self.marks.drag(r.local(p))
+            }
         }
     }
     fn finish_selection(&mut self) {
         if let Some(r) = self.preview.take() {
             self.crop = Some(r);
+            self.marks = Marks::default();
+        }
+        if self.crop.is_some() {
+            self.tool = Tool::Arrow
         }
     }
     fn compose(&self, c: &Context, r: Rect) -> Result<(), gtk::cairo::Error> {
         c.set_source_surface(&self.image, -f64::from(r.x), -f64::from(r.y))?;
-        c.paint()
+        c.paint()?;
+        self.marks.draw(c)
     }
     fn render(&self) -> Result<ImageSurface, String> {
         let r = self.crop.ok_or("Select an area first")?;
@@ -60,6 +79,7 @@ impl Editor {
                 c.paint()?;
             } else {
                 self.compose(c, Rect { x, y, w, h })?;
+                self.marks.handles(c)?;
             }
             c.restore()?;
             c.rectangle(x.into(), y.into(), w.into(), h.into());
@@ -162,21 +182,61 @@ pub fn install(
     overlay.add_overlay(&bar);
     let state = Rc::new(RefCell::new(Editor::new(image)));
     let select = button(&bar, "⛶", "Select a new region (S)");
+    let arrow = button(&bar, "↗", "Draw or move an arrow (A)");
+    let color = button(&bar, "", "Cycle color");
+    let dot = gtk::Label::new(None);
+    color.set_child(Some(&dot));
+    let undo = button(&bar, "↶", "Undo (Ctrl+Z)");
     let copy = button(&bar, "Copy", "Copy (Ctrl+C)");
     copy.add_css_class("copy");
-    select.add_css_class("active");
-    let s = state.clone();
-    let v = view.downgrade();
-    let b = bar.downgrade();
-    select.connect_clicked(move |_| {
-        s.borrow_mut().crop = None;
-        if let Some(v) = v.upgrade() {
-            v.queue_draw()
+    let refresh = {
+        let a = arrow.downgrade();
+        let b = select.downgrade();
+        let v = view.downgrade();
+        move |e: &Editor| {
+            dot.set_markup(&format!(
+                "<span foreground='{}' size='large'>●</span>",
+                COLORS[e.marks.ink]
+            ));
+            for (button, t) in [(&a, Tool::Arrow), (&b, Tool::Select)] {
+                if let Some(btn) = button.upgrade() {
+                    if e.tool == t {
+                        btn.add_css_class("active")
+                    } else {
+                        btn.remove_css_class("active")
+                    }
+                }
+            }
+            if let Some(v) = v.upgrade() {
+                v.queue_draw()
+            }
         }
-        if let Some(b) = b.upgrade() {
-            b.set_visible(false)
-        }
-    });
+    };
+    for (btn, tool) in [(&select, Tool::Select), (&arrow, Tool::Arrow)] {
+        let s = state.clone();
+        let update = refresh.clone();
+        btn.connect_clicked(move |_| {
+            let mut e = s.borrow_mut();
+            if e.start.is_none() && e.crop.is_some() {
+                e.tool = tool;
+                update(&e)
+            }
+        });
+    }
+    for (btn, op) in [
+        (&color, Marks::color as fn(&mut Marks)),
+        (&undo, Marks::undo),
+    ] {
+        let s = state.clone();
+        let update = refresh.clone();
+        btn.connect_clicked(move |_| {
+            let mut e = s.borrow_mut();
+            if e.start.is_none() {
+                op(&mut e.marks);
+                update(&e)
+            }
+        });
+    }
     let s = state.clone();
     let weak = window.downgrade();
     let weak_view = view.downgrade();
@@ -205,6 +265,10 @@ pub fn install(
     keys.connect_key_pressed(move |_, key, _, mods| {
         if mods.contains(gdk::ModifierType::CONTROL_MASK) && key == gdk::Key::c {
             copy.emit_clicked()
+        } else if mods.contains(gdk::ModifierType::CONTROL_MASK) && key == gdk::Key::z {
+            undo.emit_clicked()
+        } else if key == gdk::Key::a {
+            arrow.emit_clicked()
         } else if key == gdk::Key::s {
             select.emit_clicked()
         } else {
@@ -226,6 +290,14 @@ pub fn install(
     gesture.connect_drag_begin(move |g, x, y| {
         let mut e = s.borrow_mut();
         b.set_visible(false);
+        if let Some(r) = e
+            .crop
+            .filter(|r| e.tool != Tool::Select && r.contains((x, y)))
+        {
+            e.marks.begin(r.local((x, y)));
+        } else if e.tool != Tool::Select {
+            return;
+        }
         e.start = Some((x, y));
         g.widget().unwrap().queue_draw();
     });
@@ -234,15 +306,24 @@ pub fn install(
         s.borrow_mut().drag(dx, dy, size);
         g.widget().unwrap().queue_draw();
     });
-    gesture.connect_drag_end(move |g, dx, dy| {
+    gesture.connect_drag_end(move |_, dx, dy| {
         let mut e = state.borrow_mut();
+        if e.start.is_none() {
+            if let Some(r) = e.crop {
+                position(&bar, &screens, r)
+            }
+            return;
+        }
         e.drag(dx, dy, size);
         e.start = None;
-        e.finish_selection();
+        if e.tool == Tool::Select {
+            e.finish_selection();
+        }
         if let Some(r) = e.crop {
+            e.marks.finish();
             position(&bar, &screens, r)
         }
-        g.widget().unwrap().queue_draw();
+        refresh(&e);
     });
     view.add_controller(gesture);
     window.set_child(Some(&overlay));

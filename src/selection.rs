@@ -23,6 +23,17 @@ impl Rect {
         })
     }
 }
+
+impl Rect {
+    pub fn local(self, p: Point) -> Point {
+        (p.0 - self.x as f64, p.1 - self.y as f64)
+    }
+    pub fn contains(self, p: Point) -> bool {
+        let (x, y) = self.local(p);
+        x >= 0. && y >= 0. && x < self.w as f64 && y < self.h as f64
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
