@@ -1,12 +1,12 @@
-mod studio;
+mod pulse;
 use crate::selection::{Point, Rect};
 use gtk::{
     cairo::{Context, ImageSurface},
     gdk, glib,
     prelude::*,
 };
+use pulse::{Dock, button};
 use std::{cell::RefCell, rc::Rc};
-use studio::{Bars, button};
 
 use crate::marks::{COLORS, Marks};
 #[derive(PartialEq, Clone, Copy)]
@@ -207,29 +207,42 @@ impl Editor {
             }
             c.restore()?;
             c.rectangle(x.into(), y.into(), w.into(), h.into());
-            c.set_source_rgb(1., 1., 1.);
-            c.set_line_width(1.);
+            c.set_source_rgb(0.85, 1., 0.43);
+            c.set_line_width(1.5);
             c.stroke()?;
             for (u, v) in (Rect { x, y, w, h }).corners() {
-                c.arc(u, v, 5., 0., std::f64::consts::TAU);
-                c.set_source_rgb(1., 1., 1.);
-                c.fill_preserve()?;
-                c.set_source_rgb(0.28, 0.17, 0.62);
-                c.set_line_width(1.5);
-                c.stroke()?;
-            }
-            if self.start.is_none() {
-                return Ok(());
+                c.rectangle(u - 4., v - 4., 8., 8.);
+                c.fill()?
             }
             let label = format!("{w} × {h}");
-            let tx = (x as f64).min((self.image.width() - 150) as f64);
-            let ty = if y > 32 { y - 30 } else { y + 3 } as f64;
-            c.set_source_rgba(0.05, 0.06, 0.1, 0.95);
-            c.rectangle(tx, ty, 145., 26.);
+            c.select_font_face(
+                "monospace",
+                gtk::cairo::FontSlant::Normal,
+                gtk::cairo::FontWeight::Bold,
+            );
+            c.set_font_size(12.);
+            let width = c.text_extents(&label)?.x_advance() + 20.;
+            let tx = (x as f64)
+                .min(self.image.width() as f64 - width - 6.)
+                .max(5.);
+            let ty = if y >= 40 { y - 38 } else { y + 10 } as f64;
+            c.new_sub_path();
+            for (i, (u, v)) in [
+                (tx + width - 7., ty + 7.),
+                (tx + width - 7., ty + 19.),
+                (tx + 7., ty + 19.),
+                (tx + 7., ty + 7.),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let a = i as f64 * std::f64::consts::FRAC_PI_2;
+                c.arc(u, v, 7., a - std::f64::consts::FRAC_PI_2, a);
+            }
+            c.close_path();
             c.fill()?;
-            c.set_source_rgb(1., 1., 1.);
-            c.move_to(tx + 9., ty + 18.);
-            c.set_font_size(15.);
+            c.set_source_rgb(0.08, 0.08, 0.13);
+            c.move_to(tx + 10., ty + 17.);
             c.show_text(&label)?;
         }
         Ok(())
@@ -310,8 +323,8 @@ pub fn install(
     });
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&view));
-    let bars = Rc::new(Bars::new(&overlay));
-    let bar = &bars.tools;
+    let dock = Rc::new(Dock::new(&overlay));
+    let bar = &dock.tools;
     let state = Rc::new(RefCell::new(Editor::new(image)));
     let select = button(bar, "Select", "Select a new region (S)");
     let arrow = button(bar, "Arrow", "Draw or move an arrow (A)");
@@ -346,15 +359,27 @@ pub fn install(
         }
     };
 
-    let palette = studio::palette(&bars.panel);
-    bars.panel
+    let divider = || bar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    divider();
+    let color_button = button(bar, "", "Color and size");
+    color_button.add_css_class("ink");
+    let measure = button(bar, "", "Size");
+    measure.add_css_class("measure");
+    divider();
+    let back = button(&dock.panel, "Back", "Back to tools");
+    let palette = pulse::palette(&dock.panel);
+    dock.panel
         .append(&gtk::Separator::new(gtk::Orientation::Vertical));
-    let sizes = [0, 1, 2].map(|_| button(&bars.panel, "", "Size"));
+    let sizes = [0, 1, 2].map(|_| button(&dock.panel, "", "Size"));
     let undo = button(bar, "Undo", "Undo (Ctrl+Z)");
     let redo = button(bar, "Redo", "Redo (Ctrl+Shift+Z)");
-    let copy = button(&bars.panel, "Copy", "Copy (Ctrl+C)");
-    copy.add_css_class("copy");
+    divider();
+    let copy = button(bar, "Copy", "Copy (Ctrl+C)");
+
     let refresh = {
+        let color = color_button.downgrade();
+        let size = measure.downgrade();
+        let stack = dock.stack.downgrade();
         let choices = sizes.each_ref().map(|b| b.downgrade());
         let dots = palette.each_ref().map(|b| b.downgrade());
         let u = undo.downgrade();
@@ -371,19 +396,36 @@ pub fn install(
                 btn.set_sensitive(!e.redo.is_empty())
             }
             let text = e.marks.text_context(e.tool == Tool::Text);
+            let ink = e.marks.ink();
+            if let Some(b) = color.upgrade() {
+                pulse::indicator(&b, ink)
+            }
+            if let Some(b) = size.upgrade() {
+                pulse::measure_button(&b, text, e.marks.size(text))
+            }
+            if let Some(stack) = stack.upgrade() {
+                for i in 0..COLORS.len() {
+                    let name = format!("ink-{i}");
+                    if i == ink {
+                        stack.add_css_class(&name)
+                    } else {
+                        stack.remove_css_class(&name)
+                    }
+                }
+            }
             for (i, b) in choices.iter().enumerate() {
                 if let Some(btn) = b.upgrade() {
-                    studio::size_choice(&btn, text, i, e.marks.size(text) == i)
+                    pulse::size_choice(&btn, text, i, e.marks.size(text) == i)
                 }
             }
             for (i, b) in dots.iter().enumerate() {
                 if let Some(btn) = b.upgrade() {
-                    studio::active(&btn, i == e.marks.ink())
+                    pulse::active(&btn, i == e.marks.ink())
                 }
             }
             for (button, t) in [(&a, Tool::Arrow), (&t, Tool::Text), (&b, Tool::Select)] {
                 if let Some(btn) = button.upgrade() {
-                    studio::active(&btn, e.tool == t);
+                    pulse::tool_state(&btn, e.tool == t, ink);
                 }
             }
             if let Some(v) = v.upgrade() {
@@ -398,6 +440,57 @@ pub fn install(
         end();
         update(&s.borrow())
     });
+    let show_tools = {
+        let weak = Rc::downgrade(&dock);
+        move || {
+            if let Some(d) = weak.upgrade() {
+                d.stack.set_visible_child(&d.tools);
+            }
+        }
+    };
+    let weak = Rc::downgrade(&dock);
+    let end = end_text.clone();
+    color_button.connect_clicked(move |_| {
+        end();
+        if let Some(d) = weak.upgrade() {
+            d.stack.set_visible_child(&d.panel);
+        }
+    });
+    let show = show_tools.clone();
+    back.connect_clicked(move |_| show());
+    let adjust = {
+        let s = state.clone();
+        let update = refresh.clone();
+        let end = end_text.clone();
+        let show = show_tools.clone();
+        move |direction: i32| {
+            end();
+            let mut e = s.borrow_mut();
+            let text = e.marks.text_context(e.tool == Tool::Text);
+            let i = e.marks.size(text);
+            let next = if direction == 0 {
+                (i + 1) % 3
+            } else {
+                (i as i32 + direction).clamp(0, 2) as usize
+            };
+            e.marks.resize(text, next);
+            e.record();
+            show();
+            update(&e);
+        }
+    };
+    let cycle = adjust.clone();
+    measure.connect_clicked(move |_| cycle(0));
+    let wheel = gtk::EventControllerScroll::new(
+        gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
+    );
+    wheel.connect_scroll(move |_, _, dy| {
+        if dy != 0. {
+            adjust(if dy < 0. { 1 } else { -1 });
+        }
+        glib::Propagation::Stop
+    });
+    dock.stack.add_controller(wheel);
     for (btn, tool) in [
         (&select, Tool::Select),
         (&arrow, Tool::Arrow),
@@ -406,8 +499,10 @@ pub fn install(
         let s = state.clone();
         let update = refresh.clone();
         let end = end_text.clone();
+        let show = show_tools.clone();
         btn.connect_clicked(move |_| {
             end();
+            show();
             let mut e = s.borrow_mut();
             if e.start.is_none() && e.crop.is_some() {
                 e.marks.deselect();
@@ -420,7 +515,7 @@ pub fn install(
         let s = state.clone();
         let update = refresh.clone();
         let end = end_text.clone();
-        let weak = Rc::downgrade(&bars);
+        let weak = Rc::downgrade(&dock);
         let screens = screens.clone();
         btn.connect_clicked(move |_| {
             if s.borrow().start.is_some() {
@@ -429,8 +524,8 @@ pub fn install(
             end();
             let mut e = s.borrow_mut();
             e.travel(forward);
-            if let (Some(bars), Some(r)) = (weak.upgrade(), e.crop) {
-                bars.position(&screens, r)
+            if let (Some(dock), Some(r)) = (weak.upgrade(), e.crop) {
+                dock.position(&screens, r)
             }
             update(&e)
         });
@@ -439,7 +534,9 @@ pub fn install(
         let s = state.clone();
         let update = refresh.clone();
         let end = end_text.clone();
+        let show = show_tools.clone();
         color.connect_clicked(move |_| {
+            show();
             end();
             let mut e = s.borrow_mut();
             if i < COLORS.len() {
@@ -485,7 +582,7 @@ pub fn install(
     let field = entry.downgrade();
     let s = state.clone();
     let copy_after_drag = copy.clone();
-    let monitor_bars = Rc::downgrade(&bars);
+    let monitor_dock = Rc::downgrade(&dock);
     let update = refresh.clone();
     let end = end_text.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
@@ -510,7 +607,7 @@ pub fn install(
         } else if key.to_lower() == gdk::Key::f {
             if s.borrow().start.is_none()
                 && let Ok(r) = pointer.under_pointer()
-                && let Some(bars) = monitor_bars.upgrade()
+                && let Some(dock) = monitor_dock.upgrade()
             {
                 end();
                 let mut e = s.borrow_mut();
@@ -519,7 +616,7 @@ pub fn install(
                     e.tool = Tool::Arrow;
                 }
                 e.record();
-                bars.position(&pointer.monitors, r);
+                dock.position(&pointer.monitors, r);
                 update(&e);
             }
         } else if key == gdk::Key::t {
@@ -543,7 +640,7 @@ pub fn install(
     view.set_cursor_from_name(Some("crosshair"));
     let gesture = gtk::GestureDrag::new();
     let s = state.clone();
-    let b = bars.clone();
+    let b = dock.clone();
     gesture.connect_drag_begin(move |g, x, y| {
         end_text();
         let mut e = s.borrow_mut();
@@ -561,7 +658,7 @@ pub fn install(
         let request_copy = e.take_drag_copy(dx, dy, size);
         let pending = e.end_drag(dx, dy, size);
         if let Some(r) = e.crop {
-            bars.position(&screens, r)
+            dock.position(&screens, r)
         }
         refresh(&e);
         drop(e);
@@ -570,7 +667,7 @@ pub fn install(
             return;
         }
         if let Some((value, (x, y), r)) = pending {
-            bars.place_entry(&entry, &screens, (x, y), r);
+            dock.place_entry(&entry, &screens, (x, y), r);
             entry.set_text(&value);
             entry.set_visible(true);
             entry.grab_focus();

@@ -1,23 +1,23 @@
 <div align="center">
   <img src="packaging/smart-snap.svg" width="72" height="72" alt="">
   <h1>Smart Snap</h1>
-  <p>Capture a region or a whole monitor. Annotate it in Studio or paste it straight into a chat.</p>
-  <p><a href="https://github.com/rondevz/smart-snap/releases/tag/v0.4.0"><strong>Download v0.4.0 for Ubuntu</strong></a> · <a href="#install-or-update">Install</a> · <a href="#controls">Controls</a> · <a href="#build-from-source">Build from source</a></p>
+  <p>Capture a region or a whole monitor. Annotate it in Pulse or paste it straight into a chat.</p>
+  <p><a href="https://github.com/rondevz/smart-snap/releases/tag/v0.5.0"><strong>Download v0.5.0 for Ubuntu</strong></a> · <a href="#install-or-update">Install</a> · <a href="#controls">Controls</a> · <a href="#build-from-source">Build from source</a></p>
 </div>
 
-![Smart Snap Studio with a lime arrow and a “Launch day” note pointing to a spike in a sample traffic chart. The tool strip sits beside the crop and the color palette below it.](docs/smart-snap-studio.png)
+![Smart Snap Pulse with a lime arrow and a “Launch day” note pointing to a spike in a sample traffic chart. A compact toolbar sits below the crop.](docs/smart-snap-pulse.png)
 
 ## Take a screenshot
 
 | What you want | How to capture it |
 | --- | --- |
-| Share one monitor immediately | Move the pointer to that monitor and press **Shift+Print Screen**. Smart Snap copies and saves it without opening Studio. |
+| Share one monitor immediately | Move the pointer to that monitor and press **Shift+Print Screen**. Smart Snap copies and saves it without opening Pulse. |
 | Annotate a whole monitor | Press **Print Screen**, move the pointer to the monitor and press **F**. |
 | Capture a region | Press **Print Screen** and drag in either direction, even across two displays. |
 
-In Studio, drag to draw an arrow or press **T** and click to add a note. Press **Ctrl+C** to copy, save and close. Paste with **Ctrl+V**. Press **Esc** to cancel silently and keep your previous clipboard contents.
+In Pulse, drag to draw an arrow or press **T** and click to add a note. Press **Ctrl+C** to copy, save and close. Paste with **Ctrl+V**. Press **Esc** to cancel silently and keep your previous clipboard contents.
 
-If your keyboard shares the Print Screen key with another function, hold **Fn** as well. While Studio is open, either global shortcut brings your current edit forward. Use **F** there to select a full monitor.
+If your keyboard shares the Print Screen key with another function, hold **Fn** as well. While Pulse is open, either global shortcut brings your current edit forward. Use **F** there to select a full monitor.
 
 ### What happens after capture
 
@@ -29,27 +29,29 @@ If your keyboard shares the Print Screen key with another function, hold **Fn** 
 
 The prebuilt package targets **Ubuntu 24.04 on amd64 (x86-64), GNOME on Xorg, at 100% scale**. Wayland and mixed scaling are unsupported. The package uses GTK4, librsvg2-common, GNOME Settings and Python 3. The shutter sound uses `canberra-gtk-play` from `gnome-session-canberra` and the `sound-theme-freedesktop` package.
 
-1. Download the [v0.4.0 archive](https://github.com/rondevz/smart-snap/releases/download/v0.4.0/smart-snap-v0.4.0-ubuntu-24.04-amd64.tar.gz) and [SHA256SUMS](https://github.com/rondevz/smart-snap/releases/download/v0.4.0/SHA256SUMS) into the same folder.
+1. Download the [v0.5.0 archive](https://github.com/rondevz/smart-snap/releases/download/v0.5.0/smart-snap-v0.5.0-ubuntu-24.04-amd64.tar.gz) and [SHA256SUMS](https://github.com/rondevz/smart-snap/releases/download/v0.5.0/SHA256SUMS) into the same folder.
 2. Open a terminal in that folder and run the following as your desktop user, without `sudo`.
 
 ```sh
 sha256sum -c SHA256SUMS &&
-tar -xzf smart-snap-v0.4.0-ubuntu-24.04-amd64.tar.gz &&
-cd smart-snap-v0.4.0-ubuntu-24.04-amd64 &&
+tar -xzf smart-snap-v0.5.0-ubuntu-24.04-amd64.tar.gz &&
+cd smart-snap-v0.5.0-ubuntu-24.04-amd64 &&
 ./install.sh
 ```
 
 The installer updates the app in place at `~/.local/bin/smart-snap`, adds a launcher and assigns **Print Screen** and **Shift+Print Screen** across logins. If either shortcut conflicts with another binding, check GNOME Keyboard settings before retrying. Keep the extracted folder for uninstalling.
 
-**Upgrading from an earlier release?** You can install directly over it. If the previous version is still serving a screenshot, paste it where needed, then copy some text to release the old process. Press Print Screen to launch Studio.
+**Upgrading from an earlier release?** You can install directly over it. If the previous version is still serving a screenshot, paste it where needed, then copy some text to release the old process. Press Print Screen to launch Pulse.
 
 ## Controls
 
-Studio keeps the tools beside or above your selection. The second toolbar offers seven colors, three arrow widths or text sizes, and **Copy**. Select an annotation to change its style. Press **A** or **T** to style the next one instead.
+Pulse keeps annotation tools and **Copy** in one floating toolbar. Click the color circle to choose from seven colors and three sizes. Click the size indicator to cycle through the options, or scroll over the toolbar to adjust the arrow width or text size.
+
+Select an annotation to change its style. Press **A** or **T** to style the next one instead.
 
 | Action | Control |
 | --- | --- |
-| Select the monitor under the pointer in Studio | **F** outside a text entry. Annotations stay anchored and **Ctrl+Z** restores the previous crop |
+| Select the monitor under the pointer in Pulse | **F** outside a text entry. Annotations stay anchored and **Ctrl+Z** restores the previous crop |
 | Draw an arrow | **A**, then drag inside the crop |
 | Add or edit a note | **T**, click, type, then press **Enter** |
 | Select or move an annotation | Click or drag it |
@@ -77,4 +79,4 @@ cargo run --locked -- capture
 
 Use `cargo run --locked -- monitor` to try immediate capture. Run `./install.sh` from the repository root to install the binary and assign Print Screen and Shift+Print Screen. The installer checks both shortcuts before changing either one. Run it again after updating the source to upgrade.
 
-[Development checks](docs/agents/project-context.md#verification) · [Studio walkthrough](docs/design/studio-verification.md) · [Capture architecture](docs/design/capture-and-annotate.md)
+[Development checks](docs/agents/project-context.md#verification) · [Studio walkthrough (v0.2.0)](docs/design/studio-verification.md) · [Capture architecture](docs/design/capture-and-annotate.md)
