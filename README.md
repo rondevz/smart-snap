@@ -2,32 +2,34 @@
   <img src="packaging/smart-snap.svg" width="72" height="72" alt="">
   <h1>Smart Snap</h1>
   <p>Capture a region, point out what matters, and paste it straight into a chat.</p>
-  <p><a href="https://github.com/rondevz/smart-snap/releases/tag/v0.2.0"><strong>Download v0.2.0 for Ubuntu</strong></a> · <a href="#install-or-update">Install</a> · <a href="#controls">Controls</a> · <a href="#build-from-source">Build from source</a></p>
+  <p><a href="https://github.com/rondevz/smart-snap/releases/tag/v0.3.0"><strong>Download v0.3.0 for Ubuntu</strong></a> · <a href="#install-or-update">Install</a> · <a href="#controls">Controls</a> · <a href="#build-from-source">Build from source</a></p>
 </div>
 
 ![Smart Snap Studio with a lime arrow and a “Launch day” note pointing to a spike in a sample traffic chart. The tool strip sits beside the crop and the color palette below it.](docs/smart-snap-studio.png)
 
 Press **Print Screen** and drag across one or two displays. Draw an arrow, or press **T** and click to add a note. **Ctrl+C** copies the annotated crop and closes the editor. Paste with **Ctrl+V** wherever you need it.
 
-Smart Snap keeps screenshots in memory. Only the crop and your annotations reach the clipboard. The toolbars and selection handles stay out of the image.
+Only the crop and your annotations reach the clipboard. The toolbars and selection handles stay out of the image.
+
+**Automatic saving.** Each successful copy also saves a PNG in the Screenshots folder inside your system Pictures directory (normally `~/Pictures/Screenshots`). Smart Snap creates the folder as needed and keeps both files if two captures share a timestamp. Press **Esc** to cancel without saving. If saving fails, the clipboard still holds the image.
 
 ## Install or update
 
 The prebuilt package targets **Ubuntu 24.04 on amd64 (x86-64), GNOME on Xorg, at 100% scale**. Wayland and mixed scaling are unsupported. The package uses GTK4, librsvg2-common, GNOME Settings and Python 3.
 
-1. Download the [v0.2.0 archive](https://github.com/rondevz/smart-snap/releases/download/v0.2.0/smart-snap-v0.2.0-ubuntu-24.04-amd64.tar.gz) and [SHA256SUMS](https://github.com/rondevz/smart-snap/releases/download/v0.2.0/SHA256SUMS) into the same folder.
+1. Download the [v0.3.0 archive](https://github.com/rondevz/smart-snap/releases/download/v0.3.0/smart-snap-v0.3.0-ubuntu-24.04-amd64.tar.gz) and [SHA256SUMS](https://github.com/rondevz/smart-snap/releases/download/v0.3.0/SHA256SUMS) into the same folder.
 2. Open a terminal in that folder and run the following as your desktop user, without `sudo`.
 
 ```sh
 sha256sum -c SHA256SUMS &&
-tar -xzf smart-snap-v0.2.0-ubuntu-24.04-amd64.tar.gz &&
-cd smart-snap-v0.2.0-ubuntu-24.04-amd64 &&
+tar -xzf smart-snap-v0.3.0-ubuntu-24.04-amd64.tar.gz &&
+cd smart-snap-v0.3.0-ubuntu-24.04-amd64 &&
 ./install.sh
 ```
 
 The installer updates the app in place at `~/.local/bin/smart-snap`, adds a launcher and assigns **Print Screen** across logins. Keep the extracted folder for uninstalling.
 
-**Upgrading from v0.1.0?** You can install directly over it. If the previous version is still serving a screenshot, paste it where needed, then copy some text to release the old process. Press Print Screen to launch Studio.
+**Upgrading from an earlier release?** You can install directly over it. If the previous version is still serving a screenshot, paste it where needed, then copy some text to release the old process. Press Print Screen to launch Studio.
 
 ## Controls
 
@@ -42,7 +44,7 @@ Studio keeps the tools beside or above your selection. The second toolbar offers
 | Start a fresh crop | Drag from outside the current crop, or press **S** and drag |
 | Undo or redo an edit, resize or replacement | **Ctrl+Z** or **Ctrl+Shift+Z** |
 | Navigate and activate controls | **Tab**, **Shift+Tab** and **Space** |
-| Copy and close, including unfinished text | **Ctrl+C** or **Copy**. During a drag, copying waits for a valid selection on release |
+| Copy, save and close, including unfinished text | **Ctrl+C** or **Copy**. During a drag, copying waits for a valid selection on release |
 | Cancel and preserve the clipboard | **Esc** |
 
 ## Restore Print Screen

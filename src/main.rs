@@ -2,6 +2,7 @@ mod capture;
 mod clipboard;
 mod editor;
 mod marks;
+mod screenshots;
 mod selection;
 mod session;
 mod shortcut;

@@ -18,7 +18,7 @@ pub fn track(app: &gtk::Application) {
     });
 }
 
-pub fn publish(view: &gtk::DrawingArea, mut image: ImageSurface) -> Result<(), String> {
+pub fn publish(view: &gtk::DrawingArea, mut image: ImageSurface) -> Result<gdk::Texture, String> {
     let (w, h, stride) = (image.width(), image.height(), image.stride() as usize);
     let bytes = glib::Bytes::from_owned(image.data().map_err(|e| e.to_string())?.to_vec());
     let texture = gdk::MemoryTexture::new(
@@ -28,8 +28,10 @@ pub fn publish(view: &gtk::DrawingArea, mut image: ImageSurface) -> Result<(), S
         &bytes,
         stride,
     );
-    let content = gdk::ContentProvider::for_value(&texture.upcast::<gdk::Texture>().to_value());
+    let texture = texture.upcast::<gdk::Texture>();
+    let content = gdk::ContentProvider::for_value(&texture.to_value());
     view.clipboard()
         .set_content(Some(&content))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(texture)
 }

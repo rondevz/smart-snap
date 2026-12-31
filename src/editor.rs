@@ -463,7 +463,12 @@ pub fn install(
             .render()
             .and_then(|img| crate::clipboard::publish(&v, img))
         {
-            Ok(()) => w.close(),
+            Ok(texture) => {
+                if let Some(app) = w.application() {
+                    crate::screenshots::save(app, texture);
+                }
+                w.close();
+            }
             Err(e) => {
                 eprintln!("{e}");
                 button.set_label("Retry");
