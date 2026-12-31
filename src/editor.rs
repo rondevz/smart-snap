@@ -1,3 +1,4 @@
+mod studio;
 use crate::selection::{Point, Rect};
 use gtk::{
     cairo::{Context, ImageSurface},
@@ -5,6 +6,7 @@ use gtk::{
     prelude::*,
 };
 use std::{cell::RefCell, rc::Rc};
+use studio::{Bars, button};
 
 use crate::marks::{COLORS, Marks};
 #[derive(PartialEq, Clone, Copy)]
@@ -13,29 +15,97 @@ enum Tool {
     Arrow,
     Text,
 }
+#[derive(Clone, PartialEq)]
+struct Snapshot {
+    crop: Option<Rect>,
+    items: Vec<crate::marks::Mark>,
+}
 struct Editor {
+    history: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
     tool: Tool,
     marks: Marks,
     image: ImageSurface,
     crop: Option<Rect>,
     start: Option<Point>,
+    resize_anchor: Option<Point>,
+    copy_on_release: bool,
     preview: Option<Rect>,
 }
 impl Editor {
     fn new(image: ImageSurface) -> Self {
         Self {
             image,
+            history: vec![],
+            redo: vec![],
             tool: Tool::Select,
             marks: Marks::default(),
             crop: None,
             start: None,
+            resize_anchor: None,
+            copy_on_release: false,
             preview: None,
         }
+    }
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            crop: self.crop,
+            items: self.marks.items.clone(),
+        }
+    }
+    fn record(&mut self) {
+        if self.crop.is_some()
+            && self
+                .history
+                .last()
+                .is_none_or(|s| s.crop != self.crop || s.items != self.marks.items)
+        {
+            self.history.push(self.snapshot());
+            self.redo.clear()
+        }
+    }
+    fn commit(&mut self) {
+        if self.marks.drafting {
+            self.marks.commit();
+            self.record();
+        }
+    }
+    fn travel(&mut self, forward: bool) {
+        if forward {
+            let Some(next) = self.redo.pop() else { return };
+            self.history.push(next);
+        } else if self.history.len() > 1 {
+            self.redo.push(self.history.pop().unwrap());
+        } else {
+            return;
+        }
+        let current = self.history.last().unwrap();
+        self.crop = current.crop;
+        self.marks.restore(&current.items);
+        self.tool = Tool::Arrow;
+    }
+    fn begin(&mut self, p: Point) {
+        if let Some(r) = self.crop {
+            if let Some((corner, anchor)) = r.handle(p) {
+                self.start = Some(corner);
+                self.resize_anchor = Some(anchor);
+                return;
+            }
+            if self.tool != Tool::Select && r.contains(p) {
+                self.marks.begin(r.local(p));
+            }
+        }
+        self.start = Some(p);
+    }
+    fn starts_selection(&self, start: Point) -> bool {
+        self.tool == Tool::Select || self.crop.is_none_or(|r| !r.contains(start))
     }
     fn drag(&mut self, dx: f64, dy: f64, size: (i32, i32)) {
         if let Some((x, y)) = self.start {
             let p = (x + dx, y + dy);
-            if self.tool == Tool::Select {
+            if let Some(anchor) = self.resize_anchor {
+                self.preview = Rect::drag(anchor, p, size);
+            } else if self.starts_selection((x, y)) {
                 self.preview = Rect::drag((x, y), p, size);
             } else if let Some(r) = self.crop
                 && (self.tool != Tool::Text || self.marks.moving())
@@ -44,12 +114,54 @@ impl Editor {
             }
         }
     }
+    fn take_drag_copy(&mut self, dx: f64, dy: f64, size: (i32, i32)) -> bool {
+        if !std::mem::take(&mut self.copy_on_release) {
+            return false;
+        }
+        let Some(start) = self.start else {
+            return false;
+        };
+        // An empty replacement must never copy the previous crop.
+        if self.resize_anchor.is_some() || self.starts_selection(start) {
+            let anchor = self.resize_anchor.unwrap_or(start);
+            Rect::drag(anchor, (start.0 + dx, start.1 + dy), size).is_some()
+        } else {
+            self.crop.is_some()
+        }
+    }
+    fn end_drag(&mut self, dx: f64, dy: f64, size: (i32, i32)) -> Option<(String, Point, Rect)> {
+        self.drag(dx, dy, size);
+        let start = self.start.take()?;
+        let selecting = self.resize_anchor.is_some() || self.starts_selection(start);
+        if selecting {
+            self.finish_selection();
+        }
+        let r = self.crop?;
+        self.marks.finish();
+        self.record();
+        if !selecting && self.tool == Tool::Text && dx.hypot(dy) < 3. {
+            return self
+                .marks
+                .edit(r.local(start))
+                .map(|value| (value, start, r));
+        }
+        None
+    }
     fn finish_selection(&mut self) {
+        if self.resize_anchor.take().is_some() {
+            if let (Some(old), Some(new)) = (self.crop, self.preview.take()) {
+                for mark in &mut self.marks.items {
+                    mark.at.0 += (old.x - new.x) as f64;
+                    mark.at.1 += (old.y - new.y) as f64;
+                }
+                self.crop = Some(new);
+            }
+            return;
+        }
         if let Some(r) = self.preview.take() {
             self.crop = Some(r);
             self.marks = Marks::default();
-        }
-        if self.crop.is_some() {
+
             self.tool = Tool::Arrow
         }
     }
@@ -80,6 +192,10 @@ impl Editor {
             if self.preview.is_some() {
                 c.set_source_surface(&self.image, -f64::from(x), -f64::from(y))?;
                 c.paint()?;
+                if let Some(old) = self.crop.filter(|_| self.resize_anchor.is_some()) {
+                    c.translate((old.x - x) as f64, (old.y - y) as f64);
+                    self.marks.draw(c)?;
+                }
             } else {
                 self.compose(c, Rect { x, y, w, h })?;
                 self.marks.handles(c)?;
@@ -89,6 +205,17 @@ impl Editor {
             c.set_source_rgb(1., 1., 1.);
             c.set_line_width(1.);
             c.stroke()?;
+            for (u, v) in (Rect { x, y, w, h }).corners() {
+                c.arc(u, v, 5., 0., std::f64::consts::TAU);
+                c.set_source_rgb(1., 1., 1.);
+                c.fill_preserve()?;
+                c.set_source_rgb(0.28, 0.17, 0.62);
+                c.set_line_width(1.5);
+                c.stroke()?;
+            }
+            if self.start.is_none() {
+                return Ok(());
+            }
             let label = format!("{w} × {h}");
             let tx = (x as f64).min((self.image.width() - 150) as f64);
             let ty = if y > 32 { y - 30 } else { y + 3 } as f64;
@@ -177,16 +304,12 @@ pub fn install(
     });
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&view));
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 5);
-    bar.set_halign(gtk::Align::Start);
-    bar.set_valign(gtk::Align::Start);
-    bar.add_css_class("snap");
-    bar.set_visible(false);
-    overlay.add_overlay(&bar);
+    let bars = Rc::new(Bars::new(&overlay));
+    let bar = &bars.tools;
     let state = Rc::new(RefCell::new(Editor::new(image)));
-    let select = button(&bar, "⛶", "Select a new region (S)");
-    let arrow = button(&bar, "↗", "Draw or move an arrow (A)");
-    let text = button(&bar, "T", "Add or edit text (T)");
+    let select = button(bar, "Select", "Select a new region (S)");
+    let arrow = button(bar, "Arrow", "Draw or move an arrow (A)");
+    let text = button(bar, "Text", "Add or edit text (T)");
     let entry = gtk::Entry::builder()
         .placeholder_text("Type a note · Enter")
         .width_request(230)
@@ -194,6 +317,9 @@ pub fn install(
         .valign(gtk::Align::Start)
         .visible(false)
         .build();
+    entry.update_property(&[gtk::accessible::Property::Label(
+        "Annotation text. Press Enter to finish",
+    )]);
     overlay.add_overlay(&entry);
     let v = view.downgrade();
     let s = state.clone();
@@ -207,37 +333,51 @@ pub fn install(
         let field = entry.downgrade();
         let s = state.clone();
         move || {
-            s.borrow_mut().marks.commit();
+            s.borrow_mut().commit();
             if let Some(f) = field.upgrade() {
                 f.set_visible(false)
             }
         }
     };
-    let end = end_text.clone();
-    entry.connect_activate(move |_| end());
-    let color = button(&bar, "", "Cycle color");
-    let dot = gtk::Label::new(None);
-    color.set_child(Some(&dot));
-    let undo = button(&bar, "↶", "Undo (Ctrl+Z)");
-    let copy = button(&bar, "Copy", "Copy (Ctrl+C)");
+
+    let palette = studio::palette(&bars.panel);
+    bars.panel
+        .append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    let sizes = [0, 1, 2].map(|_| button(&bars.panel, "", "Size"));
+    let undo = button(bar, "Undo", "Undo (Ctrl+Z)");
+    let redo = button(bar, "Redo", "Redo (Ctrl+Shift+Z)");
+    let copy = button(&bars.panel, "Copy", "Copy (Ctrl+C)");
     copy.add_css_class("copy");
     let refresh = {
+        let choices = sizes.each_ref().map(|b| b.downgrade());
+        let dots = palette.each_ref().map(|b| b.downgrade());
+        let u = undo.downgrade();
+        let d = redo.downgrade();
         let a = arrow.downgrade();
         let t = text.downgrade();
         let b = select.downgrade();
         let v = view.downgrade();
         move |e: &Editor| {
-            dot.set_markup(&format!(
-                "<span foreground='{}' size='large'>●</span>",
-                COLORS[e.marks.ink]
-            ));
+            if let Some(btn) = u.upgrade() {
+                btn.set_sensitive(e.history.len() > 1 || e.marks.drafting)
+            }
+            if let Some(btn) = d.upgrade() {
+                btn.set_sensitive(!e.redo.is_empty())
+            }
+            let text = e.marks.text_context(e.tool == Tool::Text);
+            for (i, b) in choices.iter().enumerate() {
+                if let Some(btn) = b.upgrade() {
+                    studio::size_choice(&btn, text, i, e.marks.size(text) == i)
+                }
+            }
+            for (i, b) in dots.iter().enumerate() {
+                if let Some(btn) = b.upgrade() {
+                    studio::active(&btn, i == e.marks.ink())
+                }
+            }
             for (button, t) in [(&a, Tool::Arrow), (&t, Tool::Text), (&b, Tool::Select)] {
                 if let Some(btn) = button.upgrade() {
-                    if e.tool == t {
-                        btn.add_css_class("active")
-                    } else {
-                        btn.remove_css_class("active")
-                    }
+                    studio::active(&btn, e.tool == t);
                 }
             }
             if let Some(v) = v.upgrade() {
@@ -245,6 +385,13 @@ pub fn install(
             }
         }
     };
+    let end = end_text.clone();
+    let update = refresh.clone();
+    let s = state.clone();
+    entry.connect_activate(move |_| {
+        end();
+        update(&s.borrow())
+    });
     for (btn, tool) in [
         (&select, Tool::Select),
         (&arrow, Tool::Arrow),
@@ -257,25 +404,46 @@ pub fn install(
             end();
             let mut e = s.borrow_mut();
             if e.start.is_none() && e.crop.is_some() {
+                e.marks.deselect();
                 e.tool = tool;
                 update(&e)
             }
         });
     }
-    for (btn, op) in [
-        (&color, Marks::color as fn(&mut Marks)),
-        (&undo, Marks::undo),
-    ] {
+    for (btn, forward) in [(&undo, false), (&redo, true)] {
         let s = state.clone();
         let update = refresh.clone();
         let end = end_text.clone();
+        let weak = Rc::downgrade(&bars);
+        let screens = screens.clone();
         btn.connect_clicked(move |_| {
+            if s.borrow().start.is_some() {
+                return;
+            }
             end();
             let mut e = s.borrow_mut();
-            if e.start.is_none() {
-                op(&mut e.marks);
-                update(&e)
+            e.travel(forward);
+            if let (Some(bars), Some(r)) = (weak.upgrade(), e.crop) {
+                bars.position(&screens, r)
             }
+            update(&e)
+        });
+    }
+    for (i, color) in palette.iter().chain(sizes.iter()).enumerate() {
+        let s = state.clone();
+        let update = refresh.clone();
+        let end = end_text.clone();
+        color.connect_clicked(move |_| {
+            end();
+            let mut e = s.borrow_mut();
+            if i < COLORS.len() {
+                e.marks.color(i)
+            } else {
+                let text = e.marks.text_context(e.tool == Tool::Text);
+                e.marks.resize(text, i - COLORS.len())
+            }
+            e.record();
+            update(&e)
         });
     }
     let s = state.clone();
@@ -299,6 +467,7 @@ pub fn install(
             Err(e) => {
                 eprintln!("{e}");
                 button.set_label("Retry");
+                button.update_property(&[gtk::accessible::Property::Label("Retry copy (Ctrl+C)")]);
                 button.set_tooltip_text(Some(&e));
             }
         }
@@ -306,12 +475,24 @@ pub fn install(
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let field = entry.downgrade();
+    let s = state.clone();
+    let copy_after_drag = copy.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
-        if mods.contains(gdk::ModifierType::CONTROL_MASK) && key == gdk::Key::c {
-            copy.emit_clicked()
-        } else if mods.contains(gdk::ModifierType::CONTROL_MASK) && key == gdk::Key::z {
-            undo.emit_clicked()
-        } else if field.upgrade().is_some_and(|f| WidgetExt::is_visible(&f))
+        if mods.contains(gdk::ModifierType::CONTROL_MASK) && key.to_lower() == gdk::Key::c {
+            if s.borrow().start.is_some() {
+                s.borrow_mut().copy_on_release = true;
+            } else {
+                copy.emit_clicked()
+            }
+        } else if mods.contains(gdk::ModifierType::CONTROL_MASK) && key.to_lower() == gdk::Key::z {
+            if mods.contains(gdk::ModifierType::SHIFT_MASK) {
+                redo.emit_clicked()
+            } else {
+                undo.emit_clicked()
+            }
+        } else if field
+            .upgrade()
+            .is_some_and(|f| f.has_focus() || f.focus_child().is_some())
             || mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
         {
             return glib::Propagation::Proceed;
@@ -336,20 +517,12 @@ pub fn install(
     view.set_cursor_from_name(Some("crosshair"));
     let gesture = gtk::GestureDrag::new();
     let s = state.clone();
-    let b = bar.clone();
+    let b = bars.clone();
     gesture.connect_drag_begin(move |g, x, y| {
         end_text();
         let mut e = s.borrow_mut();
-        b.set_visible(false);
-        if let Some(r) = e
-            .crop
-            .filter(|r| e.tool != Tool::Select && r.contains((x, y)))
-        {
-            e.marks.begin(r.local((x, y)));
-        } else if e.tool != Tool::Select {
-            return;
-        }
-        e.start = Some((x, y));
+        b.hide();
+        e.begin((x, y));
         g.widget().unwrap().queue_draw();
     });
     let s = state.clone();
@@ -359,34 +532,19 @@ pub fn install(
     });
     gesture.connect_drag_end(move |_, dx, dy| {
         let mut e = state.borrow_mut();
-        if e.start.is_none() {
-            if let Some(r) = e.crop {
-                position(&bar, &screens, r)
-            }
-            return;
-        }
-        e.drag(dx, dy, size);
-        let start = e.start.take();
-        let mut pending = None;
-        if e.tool == Tool::Select {
-            e.finish_selection();
-        }
+        let request_copy = e.take_drag_copy(dx, dy, size);
+        let pending = e.end_drag(dx, dy, size);
         if let Some(r) = e.crop {
-            e.marks.finish();
-            if let Some(p) = start.filter(|_| e.tool == Tool::Text && dx.hypot(dy) < 3.) {
-                pending = e.marks.edit(r.local(p)).map(|value| (value, p));
-            }
-            position(&bar, &screens, r)
+            bars.position(&screens, r)
         }
         refresh(&e);
         drop(e);
-        if let Some((value, (x, y))) = pending {
-            entry.set_margin_start((x as i32).min(size.0 - 245).max(0));
-            entry.set_margin_top(if y > 54. {
-                y as i32 - 50
-            } else {
-                y as i32 + 32
-            });
+        if request_copy {
+            copy_after_drag.emit_clicked();
+            return;
+        }
+        if let Some((value, (x, y), r)) = pending {
+            bars.place_entry(&entry, &screens, (x, y), r);
             entry.set_text(&value);
             entry.set_visible(true);
             entry.grab_focus();
@@ -398,43 +556,50 @@ pub fn install(
     Ok(())
 }
 
-fn position(bar: &gtk::Box, screens: &[gdk::Rectangle], r: Rect) {
-    let cx = r.x + r.w / 2;
-    let cy = r.y + r.h / 2;
-    let m = screens
-        .iter()
-        .find(|m| m.contains_point(cx, cy))
-        .unwrap_or(&screens[0]);
-    bar.set_margin_start(0);
-    bar.set_margin_top(0);
-    bar.set_visible(true);
-    let width = bar.measure(gtk::Orientation::Horizontal, -1).1;
-    let height = bar.measure(gtk::Orientation::Vertical, -1).1;
-    let bottom = m.y() + m.height() - height - 6;
-    let top = if r.y + r.h + 12 <= bottom {
-        r.y + r.h + 12
-    } else if r.y - height - 12 >= m.y() {
-        r.y - height - 12
-    } else {
-        bottom
-    };
-    bar.set_margin_start(
-        (cx - width / 2).clamp(m.x() + 6, (m.x() + m.width() - width - 6).max(m.x() + 6)),
-    );
-    bar.set_margin_top(top.max(m.y()));
-}
-
-fn button(bar: &gtk::Box, label: &str, tip: &str) -> gtk::Button {
-    let btn = gtk::Button::with_label(label);
-    btn.set_tooltip_text(Some(tip));
-    bar.append(&btn);
-    btn
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gtk::cairo::Format;
+    #[test]
+    fn early_copy_is_consumed_once_and_skips_empty_replacements() {
+        let size = (400, 300);
+        let mut e = Editor::new(ImageSurface::create(Format::Rgb24, 400, 300).unwrap());
+        e.begin((20., 20.));
+        e.copy_on_release = true;
+        assert!(e.take_drag_copy(150., 120., size));
+        assert!(!e.take_drag_copy(150., 120., size));
+        e.end_drag(150., 120., size);
+        e.begin((300., 200.));
+        e.copy_on_release = true;
+        assert!(!e.take_drag_copy(0., 40., size));
+        assert!(!e.copy_on_release);
+    }
+    #[test]
+    fn outside_drag_replaces_crop_and_undo_restores_marks() {
+        let size = (400, 300);
+        for tool in [Tool::Arrow, Tool::Text] {
+            let mut e = Editor::new(ImageSurface::create(Format::Rgb24, size.0, size.1).unwrap());
+            e.crop = Rect::drag((100., 80.), (300., 220.), size);
+            e.tool = tool;
+            e.marks.begin((20., 20.));
+            e.marks.drag((70., 40.));
+            e.marks.finish();
+            e.record();
+            let before = e.snapshot();
+            e.begin((350., 250.));
+            assert!(e.end_drag(0., 0., size).is_none());
+            assert!(e.snapshot() == before && e.tool == tool);
+            e.begin((350., 250.));
+            e.drag(-100., -100., size);
+            let expected = Rect::drag((350., 250.), (250., 150.), size);
+            assert_eq!(e.preview, expected);
+            assert!(e.end_drag(-100., -100., size).is_none());
+            assert_eq!(e.crop, expected);
+            assert!(e.marks.items.is_empty());
+            e.travel(false);
+            assert!(e.snapshot() == before);
+        }
+    }
     #[test]
     fn empty_reselection_preserves_the_previous_crop() {
         let mut e = Editor::new(ImageSurface::create(Format::Rgb24, 20, 20).unwrap());
@@ -459,5 +624,105 @@ mod tests {
         assert_eq!((image.width(), image.height()), (300, 200));
         let bytes = image.data().unwrap();
         assert_eq!(&bytes[476..484], &[255, 0, 0, 255, 0, 0, 255, 255]);
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    #[test]
+    fn resize_keeps_desktop_anchors() {
+        let mut e =
+            Editor::new(ImageSurface::create(gtk::cairo::Format::Rgb24, 3840, 1080).unwrap());
+        e.preview = Rect::drag((1800., 300.), (2100., 500.), (3840, 1080));
+        e.finish_selection();
+        e.marks.begin((130., 80.));
+        e.marks.drag((190., 80.));
+        e.marks.finish();
+        e.record();
+        for (x, y) in [(1850., 320.), (2000., 350.), (1800., 300.)] {
+            let r = e.crop.unwrap();
+            e.begin((r.x as f64, r.y as f64));
+            e.drag(x - r.x as f64, y - r.y as f64, (3840, 1080));
+            e.finish_selection();
+            e.record();
+            assert_eq!(e.marks.items[0].at, (1930. - x, 380. - y));
+        }
+        e.travel(false);
+        assert_eq!(e.marks.items[0].at, (-70., 30.));
+        e.travel(true);
+        assert_eq!(e.marks.items[0].at, (130., 80.));
+    }
+    #[test]
+    fn text_edits_and_style_changes_are_independent_steps() {
+        let mut e = Editor::new(ImageSurface::create(gtk::cairo::Format::Rgb24, 300, 200).unwrap());
+        e.preview = Rect::drag((0., 0.), (200., 150.), (300, 200));
+        e.finish_selection();
+        e.record();
+        e.marks.edit((15., 30.));
+        e.marks.type_text("First");
+        e.commit();
+        let first = e.snapshot();
+        e.marks.edit((15., 30.));
+        e.marks.type_text("Atención");
+        e.commit();
+        e.commit();
+        let second = e.snapshot();
+        e.marks.color(2);
+        e.record();
+        let recolored = e.snapshot();
+        e.marks.resize(true, 2);
+        e.record();
+        e.record();
+        let enlarged = e.snapshot();
+        for snapshot in [&recolored, &second, &first] {
+            e.travel(false);
+            assert!(&e.snapshot() == snapshot);
+        }
+        for snapshot in [&second, &recolored, &enlarged] {
+            e.travel(true);
+            assert!(&e.snapshot() == snapshot);
+        }
+    }
+    #[test]
+    fn replace_move_and_branch() {
+        let mut e = Editor::new(ImageSurface::create(gtk::cairo::Format::Rgb24, 300, 200).unwrap());
+        e.preview = Rect::drag((0., 0.), (200., 150.), (300, 200));
+        e.finish_selection();
+        e.record();
+        e.marks.begin((10., 10.));
+        e.marks.drag((100., 10.));
+        e.marks.finish();
+        e.record();
+        e.marks.edit((20., 60.));
+        e.marks.type_text("Atención");
+        e.commit();
+        let before = e.snapshot();
+        e.marks.begin((50., 10.));
+        e.marks.drag((50., 30.));
+        e.marks.finish();
+        e.record();
+        let moved = e.snapshot();
+        assert!(moved != before);
+        e.preview = Rect::drag((100., 80.), (140., 160.), (300, 200));
+        e.finish_selection();
+        e.record();
+        let replaced = e.snapshot();
+        assert!(replaced.items.is_empty());
+        e.travel(false);
+        assert!(e.snapshot() == moved);
+        e.travel(false);
+        assert!(e.snapshot() == before);
+        e.record();
+        e.travel(true);
+        assert!(e.snapshot() == moved);
+        e.travel(true);
+        assert!(e.snapshot() == replaced);
+        e.travel(false);
+        e.marks.begin((12., 30.));
+        e.marks.finish();
+        e.marks.color(1);
+        e.record();
+        assert!(e.redo.is_empty());
     }
 }

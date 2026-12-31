@@ -7,21 +7,26 @@ Capture a region, annotate it with arrows and text, and paste it into another ap
 Use a GNOME on Xorg session at 100% scaling. Wayland and mixed scaling are not supported. Install a recent stable Rust toolchain (Rust 1.88 or later with Cargo), then run from the project directory.
 
 ```sh
-sudo apt install build-essential pkg-config libgtk-4-dev libpango1.0-dev
+sudo apt install build-essential pkg-config libgtk-4-dev libpango1.0-dev librsvg2-common
 cargo run --locked -- capture
 ```
 
 Drag in either direction to select. Draw an arrow by dragging inside the crop. Press **T**, click inside the crop and type a note. **Ctrl+C** copies the region with any pending text and closes the editor. Paste with **Ctrl+V** in the destination app. The process stays available to serve the clipboard until another copy replaces it.
 
+Studio places tools to the right or above the selection and keeps properties and Copy together. Click an existing mark to style it. Press **A** or **T** to clear the mark selection and style the next arrow or note. Use **Tab** and **Shift+Tab** to move between controls and **Space** to activate one. Resize to reveal cropped annotations again.
+
 | Control | Action |
 | --- | --- |
+| Drag from outside the crop | Start a new selection with any tool. Undo restores the previous crop and annotations |
 | S | Drag a new selection to replace the crop and its annotations |
 | A | Draw arrows |
 | T | Click to add or edit text, then press Enter to finish |
 | Click or drag an annotation | Select or move it |
-| Color dot | Cycle colors for the selected annotation or next mark |
-| Ctrl+Z | Undo the last annotation change |
-| Ctrl+C or Copy | Copy the finished image |
+| Drag any crop corner | Resize while keeping annotations anchored to desktop pixels |
+| Color swatch | Choose one of seven colors for the selected mark or the next one |
+| Stroke or T buttons | Set arrow width or text size for the selected mark or the active tool |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo edits, resizes and replacement selections |
+| Ctrl+C or Copy | Copy and close. During a drag, copy on release if the selection is valid |
 | Esc | Cancel without replacing the clipboard |
 
 ## Install or update
@@ -48,4 +53,4 @@ This restores the previous shortcut before removing the managed executable, laun
 
 Smart Snap records the original settings in `$XDG_CONFIG_HOME/smart-snap/shortcut.backup` (normally under `~/.config`). If external changes conflict, review GNOME Keyboard settings and the retained backup before retrying. Do not delete the backup while the shortcut is active.
 
-See [verification](docs/agents/project-context.md#verification), the [GNOME walkthrough](docs/design/verification.md) and the [design brief](docs/design/capture-and-annotate.md).
+See [verification](docs/agents/project-context.md#verification), the [Studio walkthrough](docs/design/studio-verification.md) and the [design brief](docs/design/capture-and-annotate.md).

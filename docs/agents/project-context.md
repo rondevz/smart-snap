@@ -16,6 +16,6 @@ Press **Print Screen**, select a region, add an arrow and text, then press **Ctr
 
 Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` from the root. Use `cargo fmt` separately to apply formatting. These are local checks. No Git hooks or CI jobs are configured.
 
-Run `cargo run --locked -- capture` under GNOME X11. Escape cancels the session. Replacing the clipboard releases an idle instance. See [setup and shortcut recovery](../../README.md) and the [integrated walkthrough and evidence](../design/verification.md). Unit tests cover session cancellation, crop geometry, composition, undo, pending text and shortcut filtering. Native GTK behavior and shortcut restoration require the desktop walkthrough.
+Run `cargo run --locked -- capture` under GNOME X11. Escape cancels the session. Replacing the clipboard releases an idle instance. See [setup and shortcut recovery](../../README.md) and the [integrated walkthrough and evidence](../design/studio-verification.md). Unit tests cover session cancellation, crop geometry, composition, toolbar placement, undo/redo, resize anchors, mark styling, pending text and shortcut filtering. Native GTK behavior and shortcut restoration require the desktop walkthrough.
 
 Run `./tests/install.sh` as a regular user with Python 3 and desktop-file-utils for the installer lifecycle. It uses a temporary home and isolated GSettings keyfile. Separately verify actual Print dispatch, the launcher and shortcut restoration in disposable GNOME sessions.
