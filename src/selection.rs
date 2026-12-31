@@ -15,16 +15,30 @@ impl Rect {
             )
         };
         let ((x, y), (u, v)) = (clamp(a), clamp(b));
+        // X11 pointer coordinates stop one pixel short of the exclusive desktop bounds.
+        let extent = |a: i32, b: i32, limit: i32| (a - b).abs() + i32::from(a.max(b) == limit - 1);
         (x != u && y != v).then_some(Self {
             x: x.min(u),
             y: y.min(v),
-            w: (u - x).abs(),
-            h: (v - y).abs(),
+            w: extent(x, u, w),
+            h: extent(y, v, h),
         })
     }
-}
-
-impl Rect {
+    pub fn corners(self) -> [Point; 4] {
+        let (x, y, u, v) = (
+            self.x as f64,
+            self.y as f64,
+            (self.x + self.w) as f64,
+            (self.y + self.h) as f64,
+        );
+        [(x, y), (u, y), (x, v), (u, v)]
+    }
+    pub fn handle(self, p: Point) -> Option<(Point, Point)> {
+        let distance = |(x, y): Point| (x - p.0).hypot(y - p.1);
+        let corners = self.corners();
+        let i = (0..4).min_by(|&a, &b| distance(corners[a]).total_cmp(&distance(corners[b])))?;
+        (distance(corners[i]) <= 10.).then_some((corners[i], corners[3 - i]))
+    }
     pub fn local(self, p: Point) -> Point {
         (p.0 - self.x as f64, p.1 - self.y as f64)
     }
@@ -37,6 +51,11 @@ impl Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pointer_can_reach_the_last_pixel() {
+        let r = Rect::drag((3839., 1079.), (0., 0.), (3840, 1080)).unwrap();
+        assert_eq!((r.w, r.h), (3840, 1080));
+    }
     #[test]
     fn reverse_seam_drag_and_empty_release() {
         for (a, b) in [

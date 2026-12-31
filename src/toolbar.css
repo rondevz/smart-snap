@@ -1,22 +1,36 @@
 .snap {
-    background:#20222c;
-    border:1px solid #555667;
-    padding:6px;
-    border-radius:14px;
+    background: #fffcf5;
+    border: 1px solid rgba(52,43,45,0.2);
+    box-shadow: 0 3px 10px rgba(20,14,28,0.23);
+    padding: 6px;
+    border-radius: 13px;
 }
 .snap button {
-    background:none;color:white;box-shadow:none;border:none;
-    min-width:26px;min-height:30px;padding:3px 7px;border-radius:8px;font-weight:bold;
+    background: none;
+    color: #342b2d;
+    box-shadow: none;
+    border: none;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 8px;
+    text-shadow: none;
+    font-weight: bold;
 }
-.snap button:hover {
-    background:#444552;
+.snap button:hover { background: #eeeae4; }
+.snap button.active { background: #e1ddff; color: #4424aa; }
+.snap button.copy { background: #342b2d; color: white; padding: 0 16px; }
+.snap button.copy:hover { background: #51434a; }
+.snap button:disabled { opacity: 0.34; }
+.snap button.swatch { min-width: 28px; min-height: 28px; border-radius: 50%; }
+.snap button.swatch.active { background: none; box-shadow: inset 0 0 0 2px #342b2d; }
+.snap separator { background: #dcd6cf; margin: 5px 4px; }
+.snap button.active { box-shadow: inset 0 -3px #6849d3; }
+.snap button:focus-visible { outline: 2px solid #5230cf; outline-offset: 1px; }
+.snap button { transition: none; }
+@keyframes reveal {
+    from { opacity: 0.78; }
+    to { opacity: 1; }
 }
-.snap button.active {
-    background:#6351e9;
-}
-.snap button.copy {
-    background:#e3ff83;color:#182113;text-shadow:none;
-}
-.snap button.copy:hover {
-    background:#c4ef56;
-}
+.snap.motion { animation: reveal 100ms ease-out; }
+.snap.motion button { transition: background-color 90ms ease-out, box-shadow 90ms ease-out; }
