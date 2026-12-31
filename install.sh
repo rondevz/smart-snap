@@ -65,4 +65,4 @@ done
 "$bin" shortcut enable
 trap - ERR
 refresh_menu
-echo "Smart Snap installed at $bin. Press Print Screen to capture."
+echo "Smart Snap installed at $bin. Use Print Screen for Studio or Shift+Print Screen to capture one monitor."

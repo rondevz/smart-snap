@@ -3,10 +3,11 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-pub fn save(app: gtk::Application, texture: gdk::Texture) {
+pub fn save(app: gtk::Application, texture: gdk::Texture, area: crate::selection::Rect) {
+    crate::feedback::copied(area);
     // Finish writing even if another app takes the clipboard immediately.
     let hold = app.hold();
     let directory = glib::user_special_dir(glib::UserDirectory::Pictures)
@@ -24,7 +25,7 @@ pub fn save(app: gtk::Application, texture: gdk::Texture) {
         })
         .await;
         let message = match result {
-            Ok(Ok(())) => return,
+            Ok(Ok(path)) => return crate::feedback::saved(&app, &path),
             Ok(Err(err)) => err.to_string(),
             Err(_) => "The image encoder stopped unexpectedly.".to_owned(),
         };
@@ -35,7 +36,7 @@ pub fn save(app: gtk::Application, texture: gdk::Texture) {
     });
 }
 
-fn write_png(directory: &Path, timestamp: &str, bytes: &[u8]) -> io::Result<()> {
+fn write_png(directory: &Path, timestamp: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     fs::create_dir_all(directory)?;
     let mut index = 1;
     loop {
@@ -62,7 +63,7 @@ fn write_png(directory: &Path, timestamp: &str, bytes: &[u8]) -> io::Result<()> 
             let _ = fs::remove_file(path);
             return Err(e);
         }
-        return Ok(());
+        return Ok(path);
     }
 }
 
@@ -75,7 +76,8 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let dir = root.join("Screenshots");
         write_png(&dir, "now", b"first").unwrap();
-        write_png(&dir, "now", b"second").unwrap();
+        let saved = write_png(&dir, "now", b"second").unwrap();
+        assert_eq!(saved, dir.join("Screenshot now (2).png"));
         assert_eq!(fs::read(dir.join("Screenshot now.png")).unwrap(), b"first");
         assert_eq!(
             fs::read(dir.join("Screenshot now (2).png")).unwrap(),

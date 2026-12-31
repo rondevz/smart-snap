@@ -1,3 +1,4 @@
+use crate::selection::Rect;
 use gtk::cairo::{Format, ImageSurface};
 use x11rb::{
     connection::Connection,
@@ -20,10 +21,10 @@ impl Frame {
         )
     }
 }
-pub fn capture() -> Result<Frame, String> {
-    read().map_err(|e| format!("Unable to capture the X11 desktop: {e}"))
+pub fn capture(region: Option<Rect>) -> Result<Frame, String> {
+    read(region).map_err(|e| format!("Unable to capture the X11 desktop: {e}"))
 }
-fn read() -> Result<Frame, Box<dyn std::error::Error>> {
+fn read(region: Option<Rect>) -> Result<Frame, Box<dyn std::error::Error>> {
     let (conn, n) = x11rb::connect(None)?;
     let setup = conn.setup();
     let root = &setup.roots[n];
@@ -44,8 +45,22 @@ fn read() -> Result<Frame, Box<dyn std::error::Error>> {
     {
         return Err("expected a 32-bit BGRX desktop".into());
     }
+    let (x, y, w, h) = match region {
+        Some(r)
+            if r.x >= 0 && r.y >= 0 && r.x + r.w <= i32::from(w) && r.y + r.h <= i32::from(h) =>
+        {
+            (
+                i16::try_from(r.x)?,
+                i16::try_from(r.y)?,
+                u16::try_from(r.w)?,
+                u16::try_from(r.h)?,
+            )
+        }
+        Some(_) => return Err("Monitor outside desktop".into()),
+        None => (0, 0, w, h),
+    };
     let reply = conn
-        .get_image(ImageFormat::Z_PIXMAP, root.root, 0, 0, w, h, u32::MAX)?
+        .get_image(ImageFormat::Z_PIXMAP, root.root, x, y, w, h, u32::MAX)?
         .reply()?;
     if reply.data.len() != usize::from(w) * usize::from(h) * 4 {
         return Err("incomplete image".into());
@@ -97,7 +112,51 @@ impl Layout {
                     .collect()
             })
     }
+    pub fn under_pointer(&self) -> Result<Rect, String> {
+        let pointer = self
+            .connection
+            .query_pointer(self.root)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?;
+        if !pointer.same_screen || self.changed() {
+            return Err("Display configuration changed. Capture again.".into());
+        }
+        monitor_at(&self.monitors, pointer.root_x.into(), pointer.root_y.into())
+            .ok_or_else(|| "No monitor under the pointer".into())
+    }
     pub fn changed(&self) -> bool {
         self.current().as_ref() != Some(&self.monitors)
     }
+}
+
+fn monitor_at(monitors: &[gtk::gdk::Rectangle], x: i32, y: i32) -> Option<Rect> {
+    monitors
+        .iter()
+        .find(|m| m.contains_point(x, y))
+        .map(|m| Rect {
+            x: m.x(),
+            y: m.y(),
+            w: m.width(),
+            h: m.height(),
+        })
+}
+#[test]
+fn pointer_uses_the_correct_side_of_the_seam() {
+    use gtk::gdk::Rectangle;
+    let screens = [
+        Rectangle::new(0, 0, 1920, 1080),
+        Rectangle::new(1920, 100, 1280, 720),
+    ];
+    assert_eq!(monitor_at(&screens, 1919, 100).unwrap().x, 0);
+    assert_eq!(
+        monitor_at(&screens, 1920, 100),
+        Some(Rect {
+            x: 1920,
+            y: 100,
+            w: 1280,
+            h: 720
+        })
+    );
+    assert!(monitor_at(&screens, 1920, 99).is_none());
 }

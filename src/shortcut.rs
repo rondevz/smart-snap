@@ -3,14 +3,37 @@ use std::fs;
 const SHELL: &str = "org.gnome.shell.keybindings";
 const MEDIA: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const CUSTOM: &str = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding";
-const KEY: &str = "show-screenshot-ui";
+
 const LIST: &str = "custom-keybindings";
-const PATH: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smart-snap/";
+struct Shortcut {
+    key: &'static str,
+    accelerator: &'static str,
+    name: &'static str,
+    action: &'static str,
+    path: &'static str,
+    backup: &'static str,
+}
+const EDIT: Shortcut = Shortcut {
+    key: "show-screenshot-ui",
+    accelerator: "Print",
+    name: "Smart Snap",
+    action: "capture",
+    path: "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smart-snap/",
+    backup: "shortcut.backup",
+};
+const QUICK: Shortcut = Shortcut {
+    key: "screenshot",
+    accelerator: "<Shift>Print",
+    name: "Smart Snap — Capture monitor",
+    action: "monitor",
+    path: "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/smart-snap-monitor/",
+    backup: "monitor.backup",
+};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn without_print(keys: &[String]) -> Vec<String> {
+fn without_key(keys: &[String], accelerator: &str) -> Vec<String> {
     keys.iter()
-        .filter(|s| s.as_str() != "Print")
+        .filter(|s| s.as_str() != accelerator)
         .cloned()
         .collect()
 }
@@ -43,10 +66,10 @@ fn restore_value(
     }
 }
 
-fn capture_command() -> Result<String> {
+fn capture_command(action: &str) -> Result<String> {
     let exe = std::env::current_exe()?;
     let command = format!(
-        "{} capture",
+        "{} {action}",
         glib::shell_quote(exe)
             .to_str()
             .ok_or("Expected a UTF-8 path")?
@@ -55,6 +78,9 @@ fn capture_command() -> Result<String> {
 }
 
 struct Binding {
+    spec: &'static Shortcut,
+    file: std::path::PathBuf,
+    existing: bool,
     shell: Settings,
     media: Settings,
     custom: Settings,
@@ -64,14 +90,14 @@ struct Binding {
 }
 impl Binding {
     fn backup(&self, command: &str) -> glib::GString {
-        (&self.original, command, PATH, self.defaults)
+        (&self.original, command, self.spec.path, self.defaults)
             .to_variant()
             .print(true)
     }
     // Relocate a verified binding without releasing Print or recapturing
     // its already-disabled GNOME setting as the original value.
-    fn relocate(&self, file: &std::path::Path) -> Result<()> {
-        let command = capture_command()?;
+    fn relocate(&self, command: String) -> Result<()> {
+        let file = &self.file;
         if command == self.command {
             return Ok(());
         }
@@ -101,20 +127,20 @@ impl Binding {
     }
     fn fields(&self) -> [(&'static str, &str); 3] {
         [
-            ("name", "Smart Snap"),
+            ("name", self.spec.name),
             ("command", &self.command),
-            ("binding", "Print"),
+            ("binding", self.spec.accelerator),
         ]
     }
     fn paths(&self) -> Vec<String> {
         self.media.get(LIST)
     }
     fn native(&self) -> Vec<String> {
-        self.shell.get(KEY)
+        self.shell.get(self.spec.key)
     }
     fn installed(&self) -> bool {
-        self.native() == without_print(&self.original)
-            && self.paths().iter().any(|p| p == PATH)
+        self.native() == without_key(&self.original, self.spec.accelerator)
+            && self.paths().iter().any(|p| p == self.spec.path)
             && self
                 .fields()
                 .iter()
@@ -124,31 +150,44 @@ impl Binding {
         for (k, v) in self.fields() {
             write(&self.custom, k, v)?;
         }
-        write(&self.shell, KEY, without_print(&self.original))?;
+        write(
+            &self.shell,
+            self.spec.key,
+            without_key(&self.original, self.spec.accelerator),
+        )?;
 
+        // Shell releases the native accelerator asynchronously. Registering
+        // it with Media Keys too soon can leave a valid but inactive binding.
+        std::thread::sleep(std::time::Duration::from_millis(500));
         let mut paths = self.paths();
-        paths.push(PATH.to_owned());
+        paths.push(self.spec.path.to_owned());
         write(&self.media, LIST, paths)?;
         if !self.installed() {
             return Err("Shortcut readback failed".into());
         }
         Ok(())
     }
-    fn restore(&self) -> Result<()> {
+    fn check_restore(&self) -> Result<()> {
         let native = self.native();
-        if native != self.original && native != without_print(&self.original) {
+        if native != self.original && native != without_key(&self.original, self.spec.accelerator) {
             return Err("GNOME screenshot bindings changed externally. Backup retained.".into());
         }
-        let mut paths = self.paths();
-        let linked = paths.iter().any(|p| p == PATH);
+        let paths = self.paths();
+        let linked = paths.iter().any(|p| p == self.spec.path);
         for (k, v) in self.fields() {
             let now = self.custom.string(k);
             if now != v && (linked || !now.is_empty()) {
                 return Err(format!("Shortcut {k} changed externally. Backup retained.").into());
             }
         }
-        if linked {
-            paths.retain(|p| p != PATH);
+        Ok(())
+    }
+    fn restore(&self) -> Result<()> {
+        self.check_restore()?;
+        let native = self.native();
+        let mut paths = self.paths();
+        if paths.iter().any(|p| p == self.spec.path) {
+            paths.retain(|p| p != self.spec.path);
             restore_value(&self.media, LIST, &paths, self.defaults.1)?;
             // Media Keys batches accelerator updates. A synchronous settings
             // write alone leaves the old Shell accelerator active briefly.
@@ -158,7 +197,7 @@ impl Binding {
             if self.native() != native {
                 return Err("Shortcut changed during restore. Backup retained.".into());
             }
-            restore_value(&self.shell, KEY, &self.original, self.defaults.0)?;
+            restore_value(&self.shell, self.spec.key, &self.original, self.defaults.0)?;
         }
         for (k, _) in self.fields() {
             self.custom.reset(k);
@@ -173,6 +212,103 @@ impl Binding {
         }
         Ok(())
     }
+
+    fn load(spec: &'static Shortcut, enable: bool) -> Result<Option<Self>> {
+        let file = glib::user_config_dir().join("smart-snap").join(spec.backup);
+        let shell = Settings::new(SHELL);
+        let media = Settings::new(MEDIA);
+        let custom = Settings::with_path(CUSTOM, spec.path);
+        let existing = file.try_exists()?;
+        let (original, command, defaults) = if existing {
+            let data = fs::read_to_string(&file)?;
+            let (original, command, path, defaults) = glib::Variant::parse(None, &data)?
+                .get::<(Vec<String>, String, String, (bool, bool))>()
+                .ok_or("Invalid backup")?;
+            if path != spec.path {
+                return Err("Unknown shortcut identity".into());
+            }
+            (original, command, defaults)
+        } else {
+            if media
+                .get::<Vec<String>>(LIST)
+                .iter()
+                .any(|p| p == spec.path)
+            {
+                return Err(format!("Missing backup for {}", spec.name).into());
+            }
+            if !enable {
+                return Ok(None);
+            }
+            (
+                shell.get(spec.key),
+                capture_command(spec.action)?,
+                (
+                    shell.user_value(spec.key).is_none(),
+                    media.user_value(LIST).is_none(),
+                ),
+            )
+        };
+        let b = Self {
+            spec,
+            file,
+            shell,
+            media,
+            custom,
+            existing,
+            original,
+            command,
+            defaults,
+        };
+        if !enable {
+            b.check_restore()?;
+        } else if existing && !b.installed() {
+            return Err(format!(
+                "{} changed externally. Check your shortcuts first.",
+                spec.name
+            )
+            .into());
+        } else if !existing
+            && (!b.original.iter().any(|k| k == spec.accelerator)
+                || b.fields()
+                    .iter()
+                    .any(|(k, _)| b.custom.user_value(k).is_some()))
+        {
+            return Err(format!(
+                "Cannot safely replace {}. Check your GNOME shortcuts first.",
+                spec.accelerator
+            )
+            .into());
+        }
+        if enable
+            && b.paths().iter().any(|p| {
+                p != spec.path
+                    && Settings::with_path(CUSTOM, p).string("binding") == spec.accelerator
+            })
+        {
+            return Err(format!("Another shortcut uses {}", spec.accelerator).into());
+        }
+        Ok(Some(b))
+    }
+    fn enable(&self) -> Result<()> {
+        if self.existing {
+            return self.relocate(capture_command(self.spec.action)?);
+        }
+        use std::io::Write;
+        fs::create_dir_all(self.file.parent().unwrap())?;
+        let mut out = fs::File::create_new(&self.file)?;
+        out.write_all(self.backup(&self.command).as_bytes())?;
+        out.sync_all()?;
+        if let Err(err) = self.install() {
+            self.disable()?;
+            return Err(err);
+        }
+        Ok(())
+    }
+    fn disable(&self) -> Result<()> {
+        self.restore()?;
+        fs::remove_file(&self.file)?;
+        Ok(())
+    }
 }
 pub fn configure(enable: bool) -> Result<()> {
     let source = gtk::gio::SettingsSchemaSource::default().ok_or("Missing settings service")?;
@@ -181,87 +317,40 @@ pub fn configure(enable: bool) -> Result<()> {
             .lookup(schema, true)
             .ok_or("GNOME settings are required")?;
     }
-    let dir = glib::user_config_dir().join("smart-snap");
-    let file = dir.join("shortcut.backup");
-    let shell = Settings::new(SHELL);
-    let media = Settings::new(MEDIA);
-    let custom = Settings::with_path(CUSTOM, PATH);
-    if file.try_exists()? {
-        let data = fs::read_to_string(&file)?;
-        let (original, command, path, defaults) = glib::Variant::parse(None, &data)?
-            .get::<(Vec<String>, String, String, (bool, bool))>()
-            .ok_or("Invalid backup")?;
-        if path != PATH {
-            return Err("Unknown shortcut identity".into());
-        }
-        let b = Binding {
-            shell,
-            media,
-            custom,
-            original,
-            command,
-            defaults,
-        };
-        if enable {
-            if b.installed() {
-                return b.relocate(&file);
+
+    // Validate both before changing either. Older installs have only the editor backup.
+    let edit = Binding::load(&EDIT, enable)?;
+    let quick = Binding::load(&QUICK, enable)?;
+    if enable {
+        let edit = edit.unwrap();
+        let quick = quick.unwrap();
+        edit.enable()?;
+        if let Err(error) = quick.enable() {
+            if edit.existing {
+                let current = Binding::load(&EDIT, true)?.unwrap();
+                current.relocate(edit.command)?;
+            } else {
+                edit.disable()?;
             }
-            return Err(
-                "Shortcut changed. Check settings and disable before enabling again.".into(),
-            );
+            return Err(error);
         }
-        b.restore()?;
-        fs::remove_file(file)?;
-        return Ok(());
-    }
-    if !enable {
-        return Ok(());
-    }
-    let command = capture_command()?;
-    let original: Vec<String> = shell.get(KEY);
-    let b = Binding {
-        defaults: (
-            shell.user_value(KEY).is_none(),
-            media.user_value(LIST).is_none(),
-        ),
-        shell,
-        media,
-        custom,
-        original,
-        command,
-    };
-    if !b.original.iter().any(|k| k == "Print") {
-        return Err("GNOME does not own bare Print. Check your shortcuts first.".into());
-    }
-    if b.fields()
-        .iter()
-        .any(|(k, _)| b.custom.user_value(k).is_some())
-        || b.paths()
-            .iter()
-            .any(|p| p == PATH || Settings::with_path(CUSTOM, p).string("binding") == "Print")
-    {
-        return Err("An existing custom shortcut conflicts with Smart Snap".into());
-    }
-    fs::create_dir_all(dir)?;
-    use std::io::Write;
-    let mut out = fs::File::create_new(&file)?;
-    out.write_all(b.backup(&b.command).as_bytes())?;
-    out.sync_all()?;
-    if let Err(err) = b.install() {
-        b.restore()?;
-        fs::remove_file(file)?;
-        return Err(err);
+    } else {
+        if let Some(b) = quick {
+            b.disable()?;
+        }
+        if let Some(b) = edit {
+            b.disable()?;
+        }
     }
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn keep_alternate_bindings() {
         assert_eq!(
-            without_print(&["Print".into(), "<Super>p".into()]),
+            without_key(&["Print".into(), "<Super>p".into()], EDIT.accelerator),
             ["<Super>p"]
         );
     }

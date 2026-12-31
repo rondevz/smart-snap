@@ -147,14 +147,19 @@ impl Editor {
         }
         None
     }
+    fn resize_crop(&mut self, new: Rect) {
+        if let Some(old) = self.crop {
+            for mark in &mut self.marks.items {
+                mark.at.0 += (old.x - new.x) as f64;
+                mark.at.1 += (old.y - new.y) as f64;
+            }
+        }
+        self.crop = Some(new);
+    }
     fn finish_selection(&mut self) {
         if self.resize_anchor.take().is_some() {
-            if let (Some(old), Some(new)) = (self.crop, self.preview.take()) {
-                for mark in &mut self.marks.items {
-                    mark.at.0 += (old.x - new.x) as f64;
-                    mark.at.1 += (old.y - new.y) as f64;
-                }
-                self.crop = Some(new);
+            if let Some(new) = self.preview.take() {
+                self.resize_crop(new);
             }
             return;
         }
@@ -278,6 +283,7 @@ pub fn install(
         return Err("Display configuration changed. Capture again.".into());
     }
     let check = watch.clone();
+    let pointer = watch.clone();
     let v = view.downgrade();
     glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
         let Some(view) = v.upgrade() else {
@@ -448,24 +454,21 @@ pub fn install(
     }
     let s = state.clone();
     let weak = window.downgrade();
-    let weak_view = view.downgrade();
+
     let end = end_text.clone();
     copy.connect_clicked(move |button| {
         end();
-        let (Some(w), Some(v)) = (weak.upgrade(), weak_view.upgrade()) else {
+        let Some(w) = weak.upgrade() else {
             return;
         };
-        if check.changed() || s.borrow().start.is_some() || s.borrow().crop.is_none() {
+        let Some(area) = s.borrow().crop else { return };
+        if check.changed() || s.borrow().start.is_some() {
             return;
         }
-        match s
-            .borrow()
-            .render()
-            .and_then(|img| crate::clipboard::publish(&v, img))
-        {
+        match s.borrow().render().and_then(crate::clipboard::publish) {
             Ok(texture) => {
                 if let Some(app) = w.application() {
-                    crate::screenshots::save(app, texture);
+                    crate::screenshots::save(app, texture, area);
                 }
                 w.close();
             }
@@ -482,6 +485,9 @@ pub fn install(
     let field = entry.downgrade();
     let s = state.clone();
     let copy_after_drag = copy.clone();
+    let monitor_bars = Rc::downgrade(&bars);
+    let update = refresh.clone();
+    let end = end_text.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
         if mods.contains(gdk::ModifierType::CONTROL_MASK) && key.to_lower() == gdk::Key::c {
             if s.borrow().start.is_some() {
@@ -501,6 +507,21 @@ pub fn install(
             || mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
         {
             return glib::Propagation::Proceed;
+        } else if key.to_lower() == gdk::Key::f {
+            if s.borrow().start.is_none()
+                && let Ok(r) = pointer.under_pointer()
+                && let Some(bars) = monitor_bars.upgrade()
+            {
+                end();
+                let mut e = s.borrow_mut();
+                e.resize_crop(r);
+                if e.tool == Tool::Select {
+                    e.tool = Tool::Arrow;
+                }
+                e.record();
+                bars.position(&pointer.monitors, r);
+                update(&e);
+            }
         } else if key == gdk::Key::t {
             text.emit_clicked()
         } else if key == gdk::Key::a {
